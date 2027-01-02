@@ -30,11 +30,14 @@ import com.percussion.system.utils.PSBaseBean;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
@@ -487,6 +490,180 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
               persistAccountRevocations(user, nowMs);
               entityManager.flush();
               return rows.size();
+            });
+    return removed == null ? 0 : removed;
+  }
+
+  @Override
+  public List<ProviderSessionSummary> findSessionRegistrationsByProvider(
+      String providerId, long nowMs) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return new ArrayList<>();
+    }
+    requireReady();
+    return readTransactionTemplate.execute(
+        status -> {
+          List<PSSsoSessionRegistration> rows =
+              entityManager
+                  .createQuery(
+                      "SELECT r FROM PSSsoSessionRegistration r WHERE r.providerId = :provider"
+                          + " AND r.expiresAt > :now ORDER BY r.createdAt ASC",
+                      PSSsoSessionRegistration.class)
+                  .setParameter("provider", provider)
+                  .setParameter("now", new Date(nowMs))
+                  .getResultList();
+          List<ProviderSessionSummary> matches = new ArrayList<>();
+          for (PSSsoSessionRegistration row : rows) {
+            matches.add(
+                new ProviderSessionSummary(
+                    SessionProtocol.valueOf(row.getProtocol()),
+                    row.getProviderId(),
+                    row.getUserName(),
+                    IPSSsoStateStore.registrationIdHashPrefix(row.getRegistrationIdHash()),
+                    row.getCreatedAt() == null ? 0L : row.getCreatedAt().getTime(),
+                    row.getExpiresAt() == null ? 0L : row.getExpiresAt().getTime()));
+          }
+          return matches;
+        });
+  }
+
+  @Override
+  public int removeSessionRegistrationsByProvider(String providerId, long nowMs) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return 0;
+    }
+    requireReady();
+    Date now = new Date(nowMs);
+    Integer removed =
+        writeTransactionTemplate.execute(
+            status -> {
+              // Expired rows are dead registrations, not removals: prune so the returned count
+              // reflects live rows cleared by the kill switch (mirrors the by-user removal).
+              deleteExpiredSessionRegistrations(now);
+              List<PSSsoSessionRegistration> rows =
+                  entityManager
+                      .createQuery(
+                          "SELECT r FROM PSSsoSessionRegistration r WHERE r.providerId = :provider",
+                          PSSsoSessionRegistration.class)
+                      .setParameter("provider", provider)
+                      .getResultList();
+              // Subject-only tombstone per removed row (#9911, mirroring #9657): blocks
+              // in-flight sign-ins for the same subject that started before now on every node,
+              // reusing the stored subject hash directly. Other providers are untouched.
+              for (PSSsoSessionRegistration row : rows) {
+                if (row.getSubjectHash() != null) {
+                  evictOldestSessionRevocations(row.getProtocol());
+                  entityManager.persist(
+                      newSessionRevocation(
+                          SessionProtocol.valueOf(row.getProtocol()),
+                          row.getProviderId(),
+                          row.getSubjectHash(),
+                          null,
+                          nowMs));
+                }
+                entityManager.remove(row);
+              }
+              entityManager.flush();
+              return rows.size();
+            });
+    return removed == null ? 0 : removed;
+  }
+
+  @Override
+  public List<ProviderSessionRegistrationClaim> findSessionRegistrationClaimsByProvider(
+      String providerId, long nowMs) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return new ArrayList<>();
+    }
+    requireReady();
+    return readTransactionTemplate.execute(
+        status -> {
+          List<PSSsoSessionRegistration> rows =
+              entityManager
+                  .createQuery(
+                      "SELECT r FROM PSSsoSessionRegistration r WHERE r.providerId = :provider"
+                          + " AND r.expiresAt > :now ORDER BY r.createdAt ASC",
+                      PSSsoSessionRegistration.class)
+                  .setParameter("provider", provider)
+                  .setParameter("now", new Date(nowMs))
+                  .getResultList();
+          List<ProviderSessionRegistrationClaim> matches = new ArrayList<>();
+          for (PSSsoSessionRegistration row : rows) {
+            // Full hash is the internal exact-claim key (#9944); it never leaves the server
+            // boundary (admin inspection uses the prefix-only summary above).
+            matches.add(
+                new ProviderSessionRegistrationClaim(
+                    SessionProtocol.valueOf(row.getProtocol()),
+                    row.getProviderId(),
+                    row.getUserName(),
+                    row.getRegistrationIdHash(),
+                    row.getCreatedAt() == null ? 0L : row.getCreatedAt().getTime(),
+                    row.getExpiresAt() == null ? 0L : row.getExpiresAt().getTime()));
+          }
+          return matches;
+        });
+  }
+
+  @Override
+  public int removeClaimedSessionRegistrationsByProvider(
+      String providerId, long nowMs, Collection<String> registrationIdHashes) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null || registrationIdHashes == null || registrationIdHashes.isEmpty()) {
+      return 0;
+    }
+    List<String> claimed = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (String hash : registrationIdHashes) {
+      String trimmed = StringUtils.trimToNull(hash);
+      if (trimmed != null && seen.add(trimmed)) {
+        claimed.add(trimmed);
+      }
+    }
+    if (claimed.isEmpty()) {
+      return 0;
+    }
+    requireReady();
+    Date now = new Date(nowMs);
+    Integer removed =
+        writeTransactionTemplate.execute(
+            status -> {
+              // One transaction for the whole claim: only rows named by the caller's snapshot
+              // (exact provider + full registration-id hash) are removed, so a registration
+              // created concurrently after the snapshot survives instead of being silently
+              // deleted by a find-then-delete race (#9944). Per-hash selects avoid an unbounded
+              // IN list against provider parameter limits.
+              deleteExpiredSessionRegistrations(now);
+              int count = 0;
+              for (String hash : claimed) {
+                List<PSSsoSessionRegistration> rows =
+                    entityManager
+                        .createQuery(
+                            "SELECT r FROM PSSsoSessionRegistration r WHERE r.providerId = :provider"
+                                + " AND r.registrationIdHash = :id",
+                            PSSsoSessionRegistration.class)
+                        .setParameter("provider", provider)
+                        .setParameter("id", hash)
+                        .getResultList();
+                for (PSSsoSessionRegistration row : rows) {
+                  if (row.getSubjectHash() != null) {
+                    evictOldestSessionRevocations(row.getProtocol());
+                    entityManager.persist(
+                        newSessionRevocation(
+                            SessionProtocol.valueOf(row.getProtocol()),
+                            row.getProviderId(),
+                            row.getSubjectHash(),
+                            null,
+                            nowMs));
+                  }
+                  entityManager.remove(row);
+                  count++;
+                }
+              }
+              entityManager.flush();
+              return count;
             });
     return removed == null ? 0 : removed;
   }
@@ -952,12 +1129,21 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
     entityManager.flush();
   }
 
-  /** Evicts oldest revocation tombstones of {@code protocol} so storing one more stays in bound. */
+  /**
+   * Evicts oldest revocation tombstones of {@code protocol} so storing one more stays in bound.
+   * Full wildcards (subject and session-key hashes both absent — the provider-wide kill-switch
+   * tombstone and account-scoped tombstones) are exempt from cap eviction (#9944): the cap counts
+   * and evicts non-wildcard rows only (oldest first), so per-row tombstones written while clearing
+   * a provider cannot evict the provider wildcard and resurrect its kill. A wildcard leaves the
+   * store only by expiry ({@code deleteExpiredSessionRevocations}); there is no cap path that
+   * removes one.
+   */
   private void evictOldestSessionRevocations(String protocol) {
     Long count =
         entityManager
             .createQuery(
-                "SELECT COUNT(v) FROM PSSsoSessionRevocation v WHERE v.protocol = :protocol",
+                "SELECT COUNT(v) FROM PSSsoSessionRevocation v WHERE v.protocol = :protocol"
+                    + " AND (v.subjectHash IS NOT NULL OR v.sessionKeyHash IS NOT NULL)",
                 Long.class)
             .setParameter("protocol", protocol)
             .getSingleResult();
@@ -969,6 +1155,7 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
         entityManager
             .createQuery(
                 "SELECT v FROM PSSsoSessionRevocation v WHERE v.protocol = :protocol"
+                    + " AND (v.subjectHash IS NOT NULL OR v.sessionKeyHash IS NOT NULL)"
                     + " ORDER BY v.recordedAt ASC",
                 PSSsoSessionRevocation.class)
             .setParameter("protocol", protocol)

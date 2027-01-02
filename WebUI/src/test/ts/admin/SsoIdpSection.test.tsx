@@ -30,6 +30,7 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
   return {
     ...actual,
     fetchSsoIdpConfigs: vi.fn(),
+    fetchSsoIdpSessions: vi.fn(),
     fetchSsoJwksDiagnostics: vi.fn(),
     refreshSsoJwks: vi.fn(),
     refreshSsoOidcDiscovery: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
     previewSsoClaimMapping: vi.fn(),
     promoteSsoIdpSigningKeypair: vi.fn(),
     promoteSsoIdpEncryptionKeypair: vi.fn(),
+    revokeAllSsoIdpSessions: vi.fn(),
     deleteSsoIdpConfig: vi.fn(),
     testSsoIdpConfig: vi.fn(),
     testSsoIdpConfigLive: vi.fn(),
@@ -114,6 +116,20 @@ describe("SsoIdpSection", () => {
   beforeEach(() => {
     vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({ passkeyCount: 0 } as never);
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleConfig()]);
+    vi.mocked(api.fetchSsoIdpSessions).mockImplementation(async (id) => ({
+      id,
+      count: 2,
+      sessions: [],
+    }));
+    vi.mocked(api.revokeAllSsoIdpSessions).mockImplementation(async (id) => ({
+      success: true,
+      id,
+      registrationsRemoved: 2,
+      affectedUsers: 1,
+      localSessionsTerminated: 0,
+      pendingLoginTxCancelled: 0,
+      message: "Signed out 2 active SSO sessions.",
+    }));
     vi.mocked(api.saveSsoIdpConfig).mockImplementation(async (c) => ({
       ...c,
       clientSecret: undefined,
@@ -775,11 +791,12 @@ describe("SsoIdpSection", () => {
       "Type",
       "Policy",
       "Enabled",
+      "Active sessions",
       "Secret",
       "",
     ]);
     // The actions column carries its accessible name on the header cell.
-    expect(headers[5].getAttribute("aria-label")).toBe("Remove");
+    expect(headers[6].getAttribute("aria-label")).toBe("Remove");
 
     // Row actions stay native buttons (focusable + keyboard-activatable).
     const edit = screen.getByTestId("sso-idp-edit-okta") as HTMLButtonElement;
@@ -4180,5 +4197,101 @@ describe("SsoIdpSection", () => {
     expect(
       screen.getByTestId("sso-idp-bundle-row-0").textContent,
     ).toContain("OIDC issuer is required");
+  });
+
+  it("shows the active SSO session count per provider (#9911)", async () => {
+    vi.mocked(api.fetchSsoIdpSessions).mockImplementation(async (id) => ({
+      id,
+      count: id === "okta" ? 3 : 0,
+      sessions: [],
+    }));
+    render(<SsoIdpSection />);
+
+    const cell = await screen.findByTestId("sso-idp-sessions-count-okta");
+    await waitFor(() => expect(cell.textContent).toContain("3"));
+    expect(cell.textContent).toContain("active");
+    expect(api.fetchSsoIdpSessions).toHaveBeenCalledWith("okta");
+  });
+
+  it("renders an em dash when a provider's session count cannot be loaded (#9911)", async () => {
+    vi.mocked(api.fetchSsoIdpSessions).mockRejectedValue(new Error("counts unavailable"));
+    render(<SsoIdpSection />);
+
+    const cell = await screen.findByTestId("sso-idp-sessions-count-okta");
+    expect(cell.textContent).toBe("—");
+    expect(screen.getByTestId("sso-idp-row-okta")).toBeDefined();
+  });
+
+  it("requires inline confirmation before signing out all provider sessions (#9911)", async () => {
+    render(<SsoIdpSection />);
+    await screen.findByTestId("sso-idp-row-okta");
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-sessions-count-okta").textContent).toContain("2"),
+    );
+
+    fireEvent.click(screen.getByTestId("sso-idp-sessions-revoke-okta"));
+    const prompt = await screen.findByTestId("sso-idp-sessions-prompt-okta");
+    expect(prompt.textContent).toContain("okta");
+    expect(prompt.textContent).toContain("2");
+    expect(api.revokeAllSsoIdpSessions).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("sso-idp-sessions-cancel-okta"));
+    expect(screen.queryByTestId("sso-idp-sessions-prompt-okta")).toBeNull();
+    expect(api.revokeAllSsoIdpSessions).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("sso-idp-sessions-revoke-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-sessions-confirm-okta"));
+
+    await waitFor(() => expect(api.revokeAllSsoIdpSessions).toHaveBeenCalledWith("okta"));
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain(
+        "Signed out 2 active sessions for okta.",
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-sessions-count-okta").textContent).toContain("0"),
+    );
+  });
+
+  it("prompts for step-up on HTTP 428 and retries the provider session kill switch (#9911)", async () => {
+    vi.mocked(api.revokeAllSsoIdpSessions)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue({
+        success: true,
+        id: "okta",
+        registrationsRemoved: 2,
+        affectedUsers: 1,
+        localSessionsTerminated: 0,
+        pendingLoginTxCancelled: 0,
+        message: "Signed out 2 active SSO sessions.",
+      });
+    mockStepUpVerified();
+    render(<SsoIdpSection />);
+    await screen.findByTestId("sso-idp-row-okta");
+
+    fireEvent.click(screen.getByTestId("sso-idp-sessions-revoke-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-sessions-confirm-okta"));
+
+    await submitStepUpCode("sso-idp-stepup");
+
+    await waitFor(() => expect(api.revokeAllSsoIdpSessions).toHaveBeenCalledTimes(2));
+    expect(api.revokeAllSsoIdpSessions).toHaveBeenLastCalledWith("okta");
+    expect(mfaApi.verifyMfaStepUp).toHaveBeenCalledWith("123456", false);
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain(
+        "Signed out 2 active sessions for okta.",
+      ),
+    );
+  });
+
+  it("surfaces an error and keeps the count when the kill switch fails (#9911)", async () => {
+    vi.mocked(api.revokeAllSsoIdpSessions).mockRejectedValue(new Error("boom"));
+    render(<SsoIdpSection />);
+    await screen.findByTestId("sso-idp-row-okta");
+    fireEvent.click(screen.getByTestId("sso-idp-sessions-revoke-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-sessions-confirm-okta"));
+
+    await waitFor(() => expect(screen.getByTestId("sso-idp-error")).toBeDefined());
+    expect(screen.getByTestId("sso-idp-sessions-count-okta").textContent).toContain("2");
   });
 });

@@ -773,6 +773,93 @@ public class SsoIdpConfigsResource {
     }
   }
 
+  @GET
+  @Path("/{id}/sessions")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Inspect active SSO sessions for one identity provider (#9911)",
+      description =
+          "Admin. Returns the live SSO session count and metadata-only summaries for one"
+              + " configured provider: protocol, CMS user name, opaque registration-hash prefix,"
+              + " and registration/retention instants. Raw IdP subjects, session indexes, tokens,"
+              + " full registration hashes, and provider secrets are never returned. Read-only:"
+              + " no IdP network call and no step-up MFA requirement.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Active session count and metadata summaries",
+            content = @Content(schema = @Schema(implementation = SsoIdpActiveSessions.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid provider id"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoIdpActiveSessions getActiveSessions(@PathParam("id") String id) {
+    try {
+      SsoIdpActiveSessions sessions = requireAdaptor().getActiveSessions(id);
+      if (sessions == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return sessions;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @POST
+  @Path("/{id}/sessions/revoke-all")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Emergency kill switch: revoke all active SSO sessions for one provider (#9911)",
+      description =
+          "Admin. Revokes every live SSO session registration for the named provider and ends"
+              + " the affected accounts' remaining sessions: a provider-wide revocation"
+              + " tombstone blocks in-flight sign-ins started before the switch, pending"
+              + " MFA/passkey login transactions for affected accounts are cancelled and"
+              + " SESSION_VERSION is bumped for each affected account before any claimed"
+              + " registration is deleted, this node's local SSO sessions for those accounts are"
+              + " terminated, exactly the enforced shared registrations for this provider are"
+              + " removed (other providers are unaffected), and a structured SSO-2014 audit"
+              + " event (counts only) is emitted. Requires recent Admin step-up MFA when"
+              + " enrolled (HTTP 428). An enforcement failure still runs the remaining accounts"
+              + " and steps, leaves the claimed registrations intact for a retry, and returns a"
+              + " retryable HTTP 409 without a success audit. No request body is required.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Provider sessions revoked (counts only)",
+            content =
+                @Content(schema = @Schema(implementation = SsoIdpSessionRevocationResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid provider id"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "SSO session store unavailable, or provider session enforcement did not fully"
+                    + " complete (retryable — no success is reported in either case)"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoIdpSessionRevocationResult revokeAllSessions(@PathParam("id") String id) {
+    try {
+      SsoIdpSessionRevocationResult result = requireAdaptor().revokeAllActiveSessions(id);
+      if (result == null) {
+        throw new WebApplicationException(
+            "SSO provider session revocation returned no result",
+            Response.Status.INTERNAL_SERVER_ERROR);
+      }
+      return result;
+    } catch (RuntimeException e) {
+      if (e instanceof IllegalStateException) {
+        throw new WebApplicationException(e.getMessage(), e, Response.Status.CONFLICT);
+      }
+      throw mapWriteFailure(e);
+    }
+  }
+
   /**
    * Map adaptor write failures to HTTP status. Admin 403 and not-found 404 are already {@link
    * WebApplicationException}s from the adaptor when applicable.

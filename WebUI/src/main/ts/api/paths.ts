@@ -1439,6 +1439,17 @@ export const PATHS = {
     return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/discovery/refresh`;
   },
   /**
+   * Provider-scoped active SSO session inspection and emergency kill switch (#9911, parent
+   * #8977): `GET` returns the live count + metadata-only summaries; `POST .../revoke-all`
+   * revokes every active session for that provider (Admin + recent step-up MFA when enrolled).
+   */
+  ssoIdpSessions(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/sessions`;
+  },
+  ssoIdpSessionsRevokeAll(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/sessions/revoke-all`;
+  },
+  /**
    * Signed-in user's own SSO account links (#8981, parent #8977 Track A).
    * {@code /services/sso/account-links} — self-service list/unlink only.
    */

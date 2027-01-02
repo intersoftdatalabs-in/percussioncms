@@ -300,6 +300,37 @@ export interface SsoIdpConfigImportResult {
   rows?: SsoIdpConfigImportRow[];
 }
 
+/**
+ * Metadata-only summary of one active SSO session registration for a provider (#9911, parent
+ * #8977). Never carries raw IdP subjects/session keys, tokens, or full registration hashes.
+ */
+export interface SsoIdpSessionSummary {
+  protocol?: string;
+  /** CMS user name recorded at sign-in (absent for legacy registrations). */
+  userName?: string;
+  registrationIdHashPrefix?: string;
+  createdAtEpochMs?: number;
+  expiresAtEpochMs?: number;
+}
+
+/** Active SSO sessions for one identity provider (#9911): live count plus metadata summaries. */
+export interface SsoIdpActiveSessions {
+  id?: string;
+  count: number;
+  sessions: SsoIdpSessionSummary[];
+}
+
+/** Outcome of the provider-scoped emergency kill switch (#9911): counts only. */
+export interface SsoIdpSessionRevocationResult {
+  success?: boolean;
+  id?: string;
+  registrationsRemoved?: number;
+  affectedUsers?: number;
+  localSessionsTerminated?: number;
+  pendingLoginTxCancelled?: number;
+  message?: string;
+}
+
 /** Cached OIDC JWKS diagnostics for one IdP (#9192; read-cache only, refresh is explicit). */
 export interface SsoJwksDiagnostics {
   id: string;

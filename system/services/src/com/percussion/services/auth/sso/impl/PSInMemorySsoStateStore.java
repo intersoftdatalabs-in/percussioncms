@@ -23,7 +23,10 @@ import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -309,6 +312,146 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
     // handshake with no registration yet (first sign-in, linked identity not yet registered) is
     // revoked at callback completion.
     putAccountRevocations(user, nowMs, nowMs + SESSION_REVOCATION_TTL_MILLIS);
+    return removed.size();
+  }
+
+  @Override
+  public synchronized List<ProviderSessionSummary> findSessionRegistrationsByProvider(
+      String providerId, long nowMs) {
+    List<ProviderSessionSummary> matches = new ArrayList<>();
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return matches;
+    }
+    for (Map.Entry<String, SessionRegistration> entry : sessionRegistrations.entrySet()) {
+      SessionRegistration row = entry.getValue();
+      if (!provider.equals(row.providerId()) || row.expiresAtEpochMs() <= nowMs) {
+        continue;
+      }
+      matches.add(
+          new ProviderSessionSummary(
+              row.protocol(),
+              row.providerId(),
+              row.userName(),
+              IPSSsoStateStore.registrationIdHashPrefix(entry.getKey()),
+              row.createdAtEpochMs(),
+              row.expiresAtEpochMs()));
+    }
+    matches.sort(java.util.Comparator.comparingLong(ProviderSessionSummary::createdAtEpochMs));
+    return matches;
+  }
+
+  @Override
+  public synchronized int removeSessionRegistrationsByProvider(String providerId, long nowMs) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return 0;
+    }
+    pruneSessionRegistrations(nowMs);
+    List<SessionRegistration> removed = new ArrayList<>();
+    Iterator<Map.Entry<String, SessionRegistration>> it = sessionRegistrations.entrySet().iterator();
+    while (it.hasNext()) {
+      SessionRegistration row = it.next().getValue();
+      if (provider.equals(row.providerId())) {
+        removed.add(row);
+        it.remove();
+      }
+    }
+    // Subject-only tombstone per removed row (#9911, mirroring #9657): blocks in-flight
+    // sign-ins for the same subject that started before now on every node sharing this store,
+    // without touching other providers or other subjects. The stored subject hash is reused
+    // directly — the raw subject never leaves the registration row.
+    for (SessionRegistration row : removed) {
+      if (row.subjectHash() == null) {
+        continue;
+      }
+      evictOldestSessionRevocation(row.protocol());
+      sessionRevocations.put(
+          sha256HexOf(UUID.randomUUID().toString()),
+          new SessionRevocation(
+              row.protocol(),
+              row.providerId(),
+              row.subjectHash(),
+              null,
+              nowMs,
+              nowMs + SESSION_REVOCATION_TTL_MILLIS));
+    }
+    return removed.size();
+  }
+
+  @Override
+  public synchronized List<ProviderSessionRegistrationClaim> findSessionRegistrationClaimsByProvider(
+      String providerId, long nowMs) {
+    List<ProviderSessionRegistrationClaim> matches = new ArrayList<>();
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return matches;
+    }
+    for (Map.Entry<String, SessionRegistration> entry : sessionRegistrations.entrySet()) {
+      SessionRegistration row = entry.getValue();
+      if (!provider.equals(row.providerId()) || row.expiresAtEpochMs() <= nowMs) {
+        continue;
+      }
+      // Full hash is the internal exact-claim key (#9944); admin inspection uses the
+      // prefix-only summary and the full hash is never logged.
+      matches.add(
+          new ProviderSessionRegistrationClaim(
+              row.protocol(),
+              row.providerId(),
+              row.userName(),
+              entry.getKey(),
+              row.createdAtEpochMs(),
+              row.expiresAtEpochMs()));
+    }
+    matches.sort(java.util.Comparator.comparingLong(ProviderSessionRegistrationClaim::createdAtEpochMs));
+    return matches;
+  }
+
+  @Override
+  public synchronized int removeClaimedSessionRegistrationsByProvider(
+      String providerId, long nowMs, Collection<String> registrationIdHashes) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null || registrationIdHashes == null || registrationIdHashes.isEmpty()) {
+      return 0;
+    }
+    Set<String> claimed = new HashSet<>();
+    for (String hash : registrationIdHashes) {
+      String trimmed = StringUtils.trimToNull(hash);
+      if (trimmed != null) {
+        claimed.add(trimmed);
+      }
+    }
+    if (claimed.isEmpty()) {
+      return 0;
+    }
+    pruneSessionRegistrations(nowMs);
+    // Synchronized + exact-hash claim: only the snapshot rows named here are removed, so a
+    // registration created concurrently after the snapshot survives detectably (#9944).
+    List<SessionRegistration> removed = new ArrayList<>();
+    Iterator<Map.Entry<String, SessionRegistration>> it = sessionRegistrations.entrySet().iterator();
+    while (it.hasNext()) {
+      Map.Entry<String, SessionRegistration> entry = it.next();
+      SessionRegistration row = entry.getValue();
+      if (provider.equals(row.providerId()) && claimed.contains(entry.getKey())) {
+        removed.add(row);
+        it.remove();
+      }
+    }
+    for (SessionRegistration row : removed) {
+      if (row.subjectHash() == null) {
+        continue;
+      }
+      evictOldestSessionRevocation(row.protocol());
+      sessionRevocations.put(
+          sha256HexOf(UUID.randomUUID().toString()),
+          new SessionRevocation(
+              row.protocol(),
+              row.providerId(),
+              row.subjectHash(),
+              null,
+              nowMs,
+              nowMs + SESSION_REVOCATION_TTL_MILLIS));
+    }
     return removed.size();
   }
 
@@ -619,15 +762,23 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
     }
   }
 
-  /** Evicts the oldest tombstone of {@code protocol} when that protocol is at its bound. */
+  /**
+   * Evicts the oldest non-wildcard tombstone of {@code protocol} when that protocol is at its
+   * bound. Full wildcards (both criteria absent) are exempt from cap eviction (#9944, mirroring
+   * the DAO): they leave only by expiry, so per-row tombstones cannot evict a provider-wide
+   * wildcard and resurrect its kill.
+   */
   private void evictOldestSessionRevocation(SessionProtocol protocol) {
     long count =
-        sessionRevocations.values().stream().filter(row -> row.protocol() == protocol).count();
+        sessionRevocations.values().stream()
+            .filter(row -> row.protocol() == protocol && !isWildcard(row))
+            .count();
     while (count >= MAX_SESSION_REVOCATIONS) {
       Iterator<Map.Entry<String, SessionRevocation>> it = sessionRevocations.entrySet().iterator();
       boolean removed = false;
       while (it.hasNext()) {
-        if (it.next().getValue().protocol() == protocol) {
+        SessionRevocation row = it.next().getValue();
+        if (row.protocol() == protocol && !isWildcard(row)) {
           it.remove();
           removed = true;
           break;
@@ -638,6 +789,11 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
       }
       count--;
     }
+  }
+
+  /** A full wildcard tombstone matches every subject/session for its provider key. */
+  private static boolean isWildcard(SessionRevocation row) {
+    return row.subjectHash() == null && row.sessionKeyHash() == null;
   }
 
   private void evictOldestPendingOidc(String incomingState) {

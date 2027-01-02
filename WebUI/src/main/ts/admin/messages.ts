@@ -865,6 +865,15 @@ export const ADMIN_MSG = {
   SSO_PROMOTE_CONFIRM: "perc.ui.admin.sso@Promote keypair",
   SSO_PROMOTED: "perc.ui.admin.sso@Staged SP keypair promoted to primary.",
 
+  /** Provider-scoped active SSO session inspection and emergency kill switch (#9911, parent #8977). */
+  SSO_SESSIONS_COL: "perc.ui.admin.sso@Active sessions",
+  SSO_SESSIONS_COUNT: "perc.ui.admin.sso@{0} active",
+  SSO_SESSIONS_SIGN_OUT_ALL: "perc.ui.admin.sso@Sign Out All Users",
+  SSO_SESSIONS_CONFIRM_PROMPT:
+    "perc.ui.admin.sso@Sign out all {0} active SSO sessions for {1}?",
+  SSO_SESSIONS_CONFIRM: "perc.ui.admin.sso@Confirm Sign Out All",
+  SSO_SESSIONS_REVOKED: "perc.ui.admin.sso@Signed out {0} active sessions for {1}.",
+
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",
   SCIM_DESCRIPTION:

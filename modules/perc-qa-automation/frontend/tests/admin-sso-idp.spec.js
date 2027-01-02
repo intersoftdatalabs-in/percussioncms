@@ -264,13 +264,15 @@ test.describe("Admin SSO Providers (#8978)", () => {
     const table = page.getByTestId("sso-idp-list");
     expect(await table.evaluate((el) => el.tagName)).toBe("TABLE");
     const headers = table.getByRole("columnheader");
-    await expect(headers).toHaveCount(6);
+    // #9911: the provider-scoped active session count column sits between Enabled and Secret.
+    await expect(headers).toHaveCount(7);
     await expect(headers.nth(0)).toContainText("Name");
     await expect(headers.nth(1)).toContainText("Type");
     await expect(headers.nth(2)).toContainText("Policy");
     await expect(headers.nth(3)).toContainText("Enabled");
-    await expect(headers.nth(4)).toContainText("Secret");
-    await expect(headers.nth(5)).toHaveAttribute("aria-label", "Remove");
+    await expect(headers.nth(4)).toContainText("Active sessions");
+    await expect(headers.nth(5)).toContainText("Secret");
+    await expect(headers.nth(6)).toHaveAttribute("aria-label", "Remove");
     await page.screenshot({
       path: path.join(
         __dirname,

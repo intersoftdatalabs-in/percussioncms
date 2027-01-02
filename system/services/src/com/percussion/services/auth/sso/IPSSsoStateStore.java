@@ -20,6 +20,7 @@ package com.percussion.services.auth.sso;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -79,7 +80,14 @@ public interface IPSSsoStateStore {
   /** Maximum live session registration rows retained per protocol (legacy per-registry bound). */
   int MAX_SESSION_REGISTRATIONS = 10_000;
 
-  /** Maximum live session revocation tombstones retained per protocol. */
+  /**
+   * Maximum live non-wildcard session revocation tombstones retained per protocol. A full wildcard
+   * tombstone (both subject and session-key criteria absent — a provider-wide kill-switch
+   * tombstone or an account-scoped tombstone) is exempt from cap eviction: cap churn evicts the
+   * oldest non-wildcard rows first, and a wildcard leaves the store only when it expires
+   * ({@link #SESSION_REVOCATION_TTL_MILLIS}), so per-row tombstones written while clearing a
+   * provider can never resurrect a provider-wide kill by evicting its wildcard (#9944).
+   */
   int MAX_SESSION_REVOCATIONS = 10_000;
 
   /**
@@ -147,6 +155,54 @@ public interface IPSSsoStateStore {
       SessionProtocol protocol,
       String providerId,
       String registrationIdHashPrefix,
+      long createdAtEpochMs,
+      long expiresAtEpochMs) {}
+
+  /**
+   * Metadata-only view of one live session registration for provider-scoped admin session
+   * inspection (#9911). Like {@link SessionRegistrationSummary} plus the CMS user name recorded
+   * at sign-in, so an administrator can see which accounts a compromised or retired identity
+   * provider currently has signed in. Subject and session key never cross this boundary — not
+   * even their hashes; the registration id is exposed only as an opaque hash prefix.
+   *
+   * @param protocol SSO protocol the session was registered under
+   * @param providerId configured SSO provider id
+   * @param userName CMS user name recorded at sign-in, or {@code null} for legacy SAML
+   *     registrations that predate user capture
+   * @param registrationIdHashPrefix first {@link #REGISTRATION_ID_HASH_PREFIX_LENGTH} hex chars of
+   *     the registration-id hash (never the full hash, never the raw registration id)
+   * @param createdAtEpochMs when the session was registered
+   * @param expiresAtEpochMs registration retention deadline (crash backstop, not session expiry)
+   */
+  record ProviderSessionSummary(
+      SessionProtocol protocol,
+      String providerId,
+      String userName,
+      String registrationIdHashPrefix,
+      long createdAtEpochMs,
+      long expiresAtEpochMs) {}
+
+  /**
+   * Internal exact-claim snapshot of one live session registration for the provider kill switch
+   * (#9911/#9944). Carries the <em>full</em> registration-id hash so the caller can later delete
+   * exactly the rows it enforced (see {@link
+   * #removeClaimedSessionRegistrationsByProvider}) — the hash is the SHA-256 of a node-minted
+   * registration id, is never a session id or token, and must never be logged or exposed through
+   * the admin inspection API (which uses {@link ProviderSessionSummary}'s prefix only).
+   *
+   * @param protocol SSO protocol the session was registered under
+   * @param providerId configured SSO provider id
+   * @param userName CMS user name recorded at sign-in, or {@code null} for legacy SAML
+   *     registrations that predate user capture
+   * @param registrationIdHash full SHA-256 hex of the registration id (internal claim key only)
+   * @param createdAtEpochMs when the session was registered
+   * @param expiresAtEpochMs registration retention deadline (crash backstop, not session expiry)
+   */
+  record ProviderSessionRegistrationClaim(
+      SessionProtocol protocol,
+      String providerId,
+      String userName,
+      String registrationIdHash,
       long createdAtEpochMs,
       long expiresAtEpochMs) {}
 
@@ -290,6 +346,66 @@ public interface IPSSsoStateStore {
   int removeSessionRegistrationsByUser(String userName, long nowMs);
 
   /**
+   * Finds the live (unexpired as of {@code nowMs}) session registrations recorded for one
+   * configured provider id (#9911), oldest first, for provider-scoped admin session inspection.
+   * Matching is exact on the trimmed provider id (the adaptor canonicalizes the id from the
+   * provider registry, and the registries record the configured provider id at sign-in). Expired
+   * rows are excluded but not deleted. A blank provider id yields an empty list.
+   *
+   * @return metadata-only summaries carrying the CMS user name (possibly empty, never {@code
+   *     null})
+   */
+  List<ProviderSessionSummary> findSessionRegistrationsByProvider(String providerId, long nowMs);
+
+  /**
+   * Removes every session registration recorded for one configured provider id (#9911) — the
+   * shared-store half of the provider-scoped emergency kill switch — matching the trimmed
+   * provider id exactly and returning how many rows were removed. For each removed row that
+   * recorded a subject hash, a subject-only revocation tombstone is recorded as of {@code nowMs}
+   * (see {@link #recordSessionRevocation}) so an in-flight sign-in for that subject started
+   * before the kill switch cannot complete on any node afterwards, while a fresh sign-in started
+   * after {@code nowMs} is unaffected. Rows without a subject hash record no subject tombstone.
+   * Registrations belonging to other providers (and tombstones already recorded for them) are
+   * untouched. The caller records a provider-wide wildcard tombstone (see {@link
+   * #recordSessionRevocation} with a {@code null} subject and session key) when it needs to
+   * revoke in-flight handshakes that had no registration row yet.
+   *
+   * @return number of registration rows removed (0 for a blank provider id)
+   */
+  int removeSessionRegistrationsByProvider(String providerId, long nowMs);
+
+  /**
+   * Finds the live (unexpired as of {@code nowMs}) session registrations recorded for one
+   * configured provider id (#9944), oldest first, as exact deletion claims for the provider kill
+   * switch. Same matching as {@link #findSessionRegistrationsByProvider} (exact trimmed provider
+   * id), but each row carries its full registration-id hash for {@link
+   * #removeClaimedSessionRegistrationsByProvider}. Internal enforcement use only — the full hash
+   * must never reach an admin response or a log line.
+   *
+   * @return claim snapshots (possibly empty, never {@code null}; empty for a blank provider id)
+   */
+  List<ProviderSessionRegistrationClaim> findSessionRegistrationClaimsByProvider(
+      String providerId, long nowMs);
+
+  /**
+   * Atomically removes only the exact registration rows named by {@code registrationIdHashes}
+   * that still belong to {@code providerId} (#9944) — the conditional-delete half of the kill
+   * switch's claim/enforce/delete sequence. A registration created concurrently after the
+   * caller's claim snapshot is not named here and therefore survives this call (detectably, by a
+   * re-scan), instead of being silently deleted by a find-then-delete race. Matching is exact on
+   * the trimmed provider id plus the full registration-id hash; expired rows are pruned first and
+   * are not counted. For each removed row that recorded a subject hash, the same subject-only
+   * revocation tombstone as {@link #removeSessionRegistrationsByProvider} is recorded as of
+   * {@code nowMs}; other providers' rows and tombstones are untouched.
+   *
+   * @param registrationIdHashes full registration-id hashes from a {@link
+   *     ProviderSessionRegistrationClaim} snapshot (null/blank entries ignored)
+   * @return number of registration rows removed (0 for a blank provider id or no claimed hashes)
+   */
+  int removeClaimedSessionRegistrationsByProvider(
+      String providerId, long nowMs, Collection<String> registrationIdHashes);
+
+  /**
    * Records account-scoped revocation tombstones for one CMS user (#9657 administrator force
    * sign-out): one wildcard tombstone per {@link SessionProtocol}, keyed by {@link
    * #accountRevocationProviderKey(String)} as the provider id, recorded as of {@code
@@ -314,10 +430,11 @@ public interface IPSSsoStateStore {
 
   /**
    * Records one cross-node revocation tombstone for a verified back-channel logout / SLO (#9534).
-   * Expired tombstones are pruned first and the oldest tombstone of the same protocol is evicted
-   * at {@link #MAX_SESSION_REVOCATIONS} (legacy in-JVM revocation bounds). Subject/sessionKey may
-   * be {@code null}; a {@code null} criterion on the tombstone is a wildcard (see {@link
-   * #isSessionRevoked}).
+   * Expired tombstones are pruned first and the oldest <em>non-wildcard</em> tombstone of the same
+   * protocol is evicted at {@link #MAX_SESSION_REVOCATIONS}; a full wildcard tombstone (both
+   * criteria {@code null}) is exempt from cap eviction and leaves only by expiry (#9944).
+   * Subject/sessionKey may be {@code null}; a {@code null} criterion on the tombstone is a
+   * wildcard (see {@link #isSessionRevoked}).
    */
   void recordSessionRevocation(
       SessionProtocol protocol,

@@ -46,7 +46,7 @@ class SsoScimAuditErrorCodesTest {
       // Log templates take actor/target/detail params from PSSystemAuditLogger.ssoEvent.
       assertEquals(3, countPlaceholders(code.logMessageTemplate()), code.name());
     }
-    assertEquals(13, SsoAuditErrorCodes.values().length);
+    assertEquals(14, SsoAuditErrorCodes.values().length);
   }
 
   @Test
@@ -97,6 +97,11 @@ class SsoScimAuditErrorCodesTest {
         AuditEventType.CONFIG_CHANGE, SsoAuditErrorCodes.KEYPAIR_PROMOTED.eventType());
     assertEquals(2013, SsoAuditErrorCodes.KEYPAIR_PROMOTED.numericCode());
     assertEquals("SSO-2013", SsoAuditErrorCodes.KEYPAIR_PROMOTED.qualifiedCode());
+    assertEquals(
+        AuditEventType.AUTH_LOGOUT, SsoAuditErrorCodes.PROVIDER_SESSIONS_REVOKED.eventType());
+    assertEquals(2014, SsoAuditErrorCodes.PROVIDER_SESSIONS_REVOKED.numericCode());
+    assertEquals(
+        "SSO-2014", SsoAuditErrorCodes.PROVIDER_SESSIONS_REVOKED.qualifiedCode());
     assertEquals(
         AuditEventType.CONFIG_CHANGE, ScimAuditErrorCodes.TOKEN_GENERATED.eventType());
     assertEquals(

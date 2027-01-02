@@ -108,10 +108,10 @@ public class PSAdminSsoMessagesTmxParityTest {
    * #9512, plus the front-channel logout endpoint label key at #9563, plus the 3 display-order
    * keys at #9567, plus the 2 OIDC private_key_jwt rollover keys at #9659, plus the 16
    * configuration bundle export/import keys at #9568, plus the 6 SAML claim-mapping dry-run
-   * preview hint/result keys at #9564, plus the 6 SP keypair promotion keys at #9799; 202
-   * total).
+   * preview hint/result keys at #9564, plus the 6 SP keypair promotion keys at #9799, plus the
+   * 6 provider-scoped active SSO session inspection / kill-switch keys at #9911; 208 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 202;
+  private static final int EXPECTED_TOTAL_COUNT = 208;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
