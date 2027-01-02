@@ -108,6 +108,18 @@ export function normalizeSearchCriteria(
     searchFields: criteria.searchFields,
     folderPath: toRepositorySearchFolderPath(criteria.folderPath),
   };
+  if (criteria.createdFrom) {
+    out.createdFrom = criteria.createdFrom;
+  }
+  if (criteria.createdTo) {
+    out.createdTo = criteria.createdTo;
+  }
+  if (criteria.modifiedFrom) {
+    out.modifiedFrom = criteria.modifiedFrom;
+  }
+  if (criteria.modifiedTo) {
+    out.modifiedTo = criteria.modifiedTo;
+  }
   return out;
 }
 

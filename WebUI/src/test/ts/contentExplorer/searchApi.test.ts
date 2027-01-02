@@ -58,6 +58,27 @@ describe("normalizeSearchCriteria (GH-2950)", () => {
     expect(out).not.toHaveProperty("caseSensitive");
   });
 
+  it("passes typed date-range criteria through only when present (#9917)", () => {
+    const blank = normalizeSearchCriteria({ query: "a" });
+    expect(blank.createdFrom).toBeUndefined();
+    expect(blank.createdTo).toBeUndefined();
+    expect(blank.modifiedFrom).toBeUndefined();
+    expect(blank.modifiedTo).toBeUndefined();
+    expect(blank).not.toHaveProperty("createdFrom");
+
+    const ranged = normalizeSearchCriteria({
+      query: "a",
+      createdFrom: "2026-01-01",
+      createdTo: "2026-01-31",
+      modifiedFrom: "2026-02-01",
+      modifiedTo: "2026-02-28",
+    });
+    expect(ranged.createdFrom).toBe("2026-01-01");
+    expect(ranged.createdTo).toBe("2026-01-31");
+    expect(ranged.modifiedFrom).toBe("2026-02-01");
+    expect(ranged.modifiedTo).toBe("2026-02-28");
+  });
+
   it("normalizes explorer folderPath to repository form (#3438)", () => {
     const out = normalizeSearchCriteria({
       query: "a",

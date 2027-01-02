@@ -1466,6 +1466,10 @@ describe("SearchPanel", () => {
         contentType: "percPage",
         workflowState: "Live",
         author: "alice",
+        createdFrom: "2026-01-01",
+        createdTo: "2026-01-31",
+        modifiedFrom: "2026-02-01",
+        modifiedTo: "2026-02-28",
       });
       expect(queryFromSearchFields(fields)).toBe("Welcome");
       expect(advancedFromSearchFields(fields)).toMatchObject({
@@ -1473,7 +1477,38 @@ describe("SearchPanel", () => {
         contentType: "percPage",
         workflowState: "Live",
         author: "alice",
-        createdDate: "",
+        createdFrom: "2026-01-01",
+        createdTo: "2026-01-31",
+        modifiedFrom: "2026-02-01",
+        modifiedTo: "2026-02-28",
+      });
+      // One-sided date ranges round-trip with the blank bound omitted.
+      expect(
+        advancedFromSearchFields(
+          buildSavedSearchFields("", {
+            ...EMPTY_ADVANCED_CRITERIA,
+            createdFrom: "2026-03-01",
+            modifiedTo: "2026-03-31",
+          }),
+        ),
+      ).toMatchObject({
+        createdFrom: "2026-03-01",
+        createdTo: "",
+        modifiedFrom: "",
+        modifiedTo: "2026-03-31",
+      });
+      // A legacy exact-date row hydrates as a single-day range.
+      expect(
+        advancedFromSearchFields([
+          {
+            fieldName: SEARCH_FIELD_CREATED_DATE,
+            operator: "equal",
+            fieldValue: "2026-01-05",
+          },
+        ]),
+      ).toMatchObject({
+        createdFrom: "2026-01-05",
+        createdTo: "2026-01-05",
       });
       // Unknown field names and non-equal operators never hydrate drafts.
       expect(
@@ -2928,8 +2963,17 @@ describe("SearchPanel", () => {
       fireEvent.change(screen.getByTestId("search-panel-filter-author"), {
         target: { value: "alice" },
       });
-      fireEvent.change(screen.getByTestId("search-panel-filter-created-date"), {
+      fireEvent.change(screen.getByTestId("search-panel-filter-created-from"), {
         target: { value: "2026-01-01" },
+      });
+      fireEvent.change(screen.getByTestId("search-panel-filter-created-to"), {
+        target: { value: "2026-01-31" },
+      });
+      fireEvent.change(screen.getByTestId("search-panel-filter-modified-from"), {
+        target: { value: "2026-02-01" },
+      });
+      fireEvent.change(screen.getByTestId("search-panel-filter-modified-to"), {
+        target: { value: "2026-02-28" },
       });
       await submitQueryExpectingEmpty();
       expect(search).toHaveBeenCalledTimes(1);
@@ -2939,7 +2983,12 @@ describe("SearchPanel", () => {
         [SEARCH_FIELD_CONTENT_TYPE]: "percPage",
         [SEARCH_FIELD_WORKFLOW_STATE]: "Live",
         [SEARCH_FIELD_AUTHOR]: "alice",
-        [SEARCH_FIELD_CREATED_DATE]: "2026-01-01",
+      });
+      expect(criteria).toMatchObject({
+        createdFrom: "2026-01-01",
+        createdTo: "2026-01-31",
+        modifiedFrom: "2026-02-01",
+        modifiedTo: "2026-02-28",
       });
     });
 

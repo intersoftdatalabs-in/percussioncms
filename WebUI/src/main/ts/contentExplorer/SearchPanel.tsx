@@ -90,6 +90,10 @@ import {
 } from "./resultSortControls";
 import { toRepositorySearchFolderPath } from "./folderPath";
 import { searchQueryContainsNul } from "./searchQuery";
+import {
+  loadContentTypeFilterOptions,
+  loadWorkflowStateFilterOptions,
+} from "./searchFilterOptions";
 
 export interface SearchPanelProps {
   /**
@@ -186,6 +190,17 @@ export interface SearchPanelProps {
     clientX: number,
     clientY: number,
   ) => void;
+  /**
+   * Override for content-type filter suggestions (#9917). Suggestions only:
+   * the input stays free-text so unknown/new types can still be typed.
+   * Default: content-type catalog labels.
+   */
+  loadContentTypeOptions?: () => Promise<string[]>;
+  /**
+   * Override for workflow-state filter suggestions (#9917). Default: union
+   * of workflow state choices.
+   */
+  loadWorkflowStateOptions?: () => Promise<string[]>;
   /** ARIA label override; defaults to "Search". */
   ariaLabel?: string;
   className?: string;
@@ -361,12 +376,17 @@ export const SEARCH_FIELD_CONTENT_TYPE = "sys_contenttypename";
 export const SEARCH_FIELD_WORKFLOW_STATE = "sys_statename";
 export const SEARCH_FIELD_AUTHOR = "sys_contentcreatedby";
 export const SEARCH_FIELD_CREATED_DATE = "sys_contentcreateddate";
+export const SEARCH_FIELD_MODIFIED_DATE = "sys_contentlastmodifieddate";
 export const SEARCH_FIELD_TITLE = "sys_title";
 
 /** Operator for free-text-ish field rows (developer UI-08 vocabulary). */
 export const SEARCH_SAVE_LIKE_OPERATOR = "like";
 /** Operator for exact structured rows (developer UI-08 vocabulary). */
 export const SEARCH_SAVE_EQUAL_OPERATOR = "equal";
+/** Inclusive date-range operators stored on saved searches (#9917). */
+export const SEARCH_SAVE_BETWEEN_OPERATOR = "between";
+export const SEARCH_SAVE_GTE_OPERATOR = "greaterThanEqual";
+export const SEARCH_SAVE_LTE_OPERATOR = "lessThanEqual";
 
 /** Structured filter drafts backing the advanced criteria fieldset. */
 export interface SearchAdvancedCriteria {
@@ -374,7 +394,10 @@ export interface SearchAdvancedCriteria {
   contentType: string;
   workflowState: string;
   author: string;
-  createdDate: string;
+  createdFrom: string;
+  createdTo: string;
+  modifiedFrom: string;
+  modifiedTo: string;
 }
 
 export const EMPTY_ADVANCED_CRITERIA: SearchAdvancedCriteria = {
@@ -382,8 +405,20 @@ export const EMPTY_ADVANCED_CRITERIA: SearchAdvancedCriteria = {
   contentType: "",
   workflowState: "",
   author: "",
-  createdDate: "",
+  createdFrom: "",
+  createdTo: "",
+  modifiedFrom: "",
+  modifiedTo: "",
 };
+
+/** True when any structured filter draft is non-blank (enables Clear filters). */
+export function hasAdvancedFilterDrafts(
+  advanced: SearchAdvancedCriteria,
+): boolean {
+  return Object.values(advanced).some(
+    (value) => (value ?? "").trim().length > 0,
+  );
+}
 
 /**
  * Effective page size: the host-pinned {@code maxResults} when positive,
@@ -449,8 +484,10 @@ export function searchResultsTotalPages(
 }
 
 /**
- * Non-blank advanced drafts as a wire {@code searchFields} map (omitted
- * when every draft is blank so the POST stays minimal).
+ * Non-blank exact advanced drafts as a wire {@code searchFields} map
+ * (omitted when every draft is blank so the POST stays minimal). Typed date
+ * ranges travel as top-level criteria fields — see
+ * {@link buildDateRangeCriteria}.
  */
 export function buildAdvancedSearchFields(
   advanced: SearchAdvancedCriteria,
@@ -465,8 +502,36 @@ export function buildAdvancedSearchFields(
   put(SEARCH_FIELD_CONTENT_TYPE, advanced.contentType);
   put(SEARCH_FIELD_WORKFLOW_STATE, advanced.workflowState);
   put(SEARCH_FIELD_AUTHOR, advanced.author);
-  put(SEARCH_FIELD_CREATED_DATE, advanced.createdDate);
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Typed date-range drafts as top-level wire criteria (#9917), omitting blank
+ * bounds so a minimal POST stays minimal. A blank draft falls back to the
+ * host's initial criteria bound when one is set.
+ */
+export function buildDateRangeCriteria(
+  advanced: SearchAdvancedCriteria,
+  base?: PSSearchCriteria,
+): Pick<
+  PSSearchCriteria,
+  "createdFrom" | "createdTo" | "modifiedFrom" | "modifiedTo"
+> {
+  const out: Pick<
+    PSSearchCriteria,
+    "createdFrom" | "createdTo" | "modifiedFrom" | "modifiedTo"
+  > = {};
+  const pick = (draft: string, fallback: string | undefined) =>
+    (draft ?? "").trim() || (fallback ?? "").trim() || undefined;
+  const createdFrom = pick(advanced.createdFrom, base?.createdFrom);
+  const createdTo = pick(advanced.createdTo, base?.createdTo);
+  const modifiedFrom = pick(advanced.modifiedFrom, base?.modifiedFrom);
+  const modifiedTo = pick(advanced.modifiedTo, base?.modifiedTo);
+  if (createdFrom) out.createdFrom = createdFrom;
+  if (createdTo) out.createdTo = createdTo;
+  if (modifiedFrom) out.modifiedFrom = modifiedFrom;
+  if (modifiedTo) out.modifiedTo = modifiedTo;
+  return out;
 }
 
 /**
@@ -474,9 +539,11 @@ export function buildAdvancedSearchFields(
  * {@code POST /services/searches} (#8112). The free-text query has no exact
  * field-criteria equivalent, so it is stored as a {@code sys_title}
  * {@code like} row (the closest executable encoding in the UI-08 operator
- * vocabulary); structured drafts become {@code equal} rows. Folder scope is
- * not stored — a saved search re-run from this panel inherits the current
- * folder through the execute override.
+ * vocabulary); content type, workflow state, and author become {@code equal}
+ * rows; date ranges become inclusive {@code between}/{@code greaterThanEqual}/
+ * {@code lessThanEqual} rows (#9917). Folder scope is not stored — a saved
+ * search re-run from this panel inherits the current folder through the
+ * execute override.
  */
 export function buildSavedSearchFields(
   query: string,
@@ -511,8 +578,86 @@ export function buildSavedSearchFields(
   push(SEARCH_FIELD_CONTENT_TYPE, "Content type", advanced.contentType);
   push(SEARCH_FIELD_WORKFLOW_STATE, "State", advanced.workflowState);
   push(SEARCH_FIELD_AUTHOR, "Created by", advanced.author);
-  push(SEARCH_FIELD_CREATED_DATE, "Created date", advanced.createdDate);
+  pushDateRangeRow(
+    rows,
+    SEARCH_FIELD_CREATED_DATE,
+    "Created date",
+    advanced.createdFrom,
+    advanced.createdTo,
+  );
+  pushDateRangeRow(
+    rows,
+    SEARCH_FIELD_MODIFIED_DATE,
+    "Last modified",
+    advanced.modifiedFrom,
+    advanced.modifiedTo,
+  );
   return rows;
+}
+
+/**
+ * Append one saved-search row for a date field's range draft (#9917):
+ * {@code between "from,to"} when both bounds are set,
+ * {@code greaterThanEqual "from"} / {@code lessThanEqual "to"} for one-sided
+ * ranges, and no row when both are blank.
+ */
+function pushDateRangeRow(
+  rows: SearchFieldSummary[],
+  fieldName: string,
+  displayName: string,
+  from: string,
+  to: string,
+): void {
+  const f = dateInputValue((from ?? "").trim());
+  const t = dateInputValue((to ?? "").trim());
+  if (!f && !t) {
+    return;
+  }
+  if (f && t) {
+    rows.push({
+      fieldName,
+      displayName,
+      operator: SEARCH_SAVE_BETWEEN_OPERATOR,
+      fieldValue: `${f},${savedRangeUpperBound(t)}`,
+      fieldType: "Date",
+      position: rows.length,
+    });
+  } else if (f) {
+    rows.push({
+      fieldName,
+      displayName,
+      operator: SEARCH_SAVE_GTE_OPERATOR,
+      fieldValue: f,
+      fieldType: "Date",
+      position: rows.length,
+    });
+  } else {
+    rows.push({
+      fieldName,
+      displayName,
+      operator: SEARCH_SAVE_LTE_OPERATOR,
+      fieldValue: savedRangeUpperBound(t),
+      fieldType: "Date",
+      position: rows.length,
+    });
+  }
+}
+
+/**
+ * Saved-search upper date bounds must cover the whole day: the design-search
+ * execution path treats a bare `yyyy-MM-dd` `<=` (and the upper leg of
+ * `between`) as midnight, unlike the ad-hoc Lucene date-range query (#9917).
+ * Encoding the upper bound at 23:59:59 keeps `between` / `lessThanEqual`
+ * inclusive through the selected day.
+ */
+function savedRangeUpperBound(value: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value} 23:59:59` : value;
+}
+
+/** Editor date inputs only carry the calendar day; drop any stored time suffix. */
+function dateInputValue(value: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2})(?:$|[ T])/.exec(value);
+  return match ? match[1] : value;
 }
 
 /** Transport + state contract for the saved-search manage hook (#6075). */
@@ -658,11 +803,87 @@ export function queryFromSearchFields(
   return "";
 }
 
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const END_OF_DAY_PATTERN = /^\d{4}-\d{2}-\d{2} 23:59:59$/;
+
+function isDateRangeFieldName(fieldName: string): boolean {
+  return (
+    fieldName === SEARCH_FIELD_CREATED_DATE ||
+    fieldName === SEARCH_FIELD_MODIFIED_DATE
+  );
+}
+
+/** Editor date drafts a stored row round-trips to exactly. */
+interface ModeledDateRange {
+  from: string;
+  to: string;
+}
+
 /**
- * Structured drafts encoded in stored field rows (#8171): the save-as flow
- * stores each non-blank advanced draft as an {@code equal} row keyed by the
- * server item-field name (see {@link buildSavedSearchFields}), so loading
- * criteria back repopulates the filter fieldset. Folder scope is not stored
+ * Parse a stored date-range row only when the date-only form can round-trip
+ * it without changing the stored value (#9917): `between
+ * "from,yyyy-MM-dd 23:59:59"`, `greaterThanEqual "yyyy-MM-dd"`, and
+ * `lessThanEqual "yyyy-MM-dd 23:59:59"` (plus a legacy date-only `equal` day
+ * row from the pre-#9917 form). Any timestamp bound the date inputs cannot
+ * represent returns null so the row is carried unchanged instead of being
+ * rewritten to midnight.
+ */
+function parseModeledDateRange(
+  operator: string,
+  value: string,
+): ModeledDateRange | null {
+  if (operator === SEARCH_SAVE_BETWEEN_OPERATOR.toLowerCase()) {
+    const comma = value.indexOf(",");
+    if (comma < 0) {
+      return null;
+    }
+    const from = value.slice(0, comma).trim();
+    const to = value.slice(comma + 1).trim();
+    if (!DATE_ONLY_PATTERN.test(from) || !END_OF_DAY_PATTERN.test(to)) {
+      return null;
+    }
+    return { from, to: to.slice(0, 10) };
+  }
+  if (operator === SEARCH_SAVE_GTE_OPERATOR.toLowerCase()) {
+    return DATE_ONLY_PATTERN.test(value) ? { from: value, to: "" } : null;
+  }
+  if (operator === SEARCH_SAVE_LTE_OPERATOR.toLowerCase()) {
+    return END_OF_DAY_PATTERN.test(value)
+      ? { from: "", to: value.slice(0, 10) }
+      : null;
+  }
+  // Legacy exact-date row: hydrates as a single-day inclusive range.
+  if (operator === SEARCH_SAVE_EQUAL_OPERATOR.toLowerCase()) {
+    return DATE_ONLY_PATTERN.test(value) ? { from: value, to: value } : null;
+  }
+  return null;
+}
+
+/** Apply one modeled date-range row onto the draft; unmodeled rows are ignored. */
+function applyDateRangeRow(
+  next: SearchAdvancedCriteria,
+  fieldName: string,
+  operator: string,
+  value: string,
+): void {
+  const range = parseModeledDateRange(operator, value);
+  if (range == null) {
+    return;
+  }
+  if (fieldName === SEARCH_FIELD_CREATED_DATE) {
+    next.createdFrom = range.from;
+    next.createdTo = range.to;
+  } else {
+    next.modifiedFrom = range.from;
+    next.modifiedTo = range.to;
+  }
+}
+
+/**
+ * Structured drafts encoded in stored field rows (#8171, date ranges #9917):
+ * the save-as flow stores each non-blank structured draft keyed by the server
+ * item-field name (see {@link buildSavedSearchFields}), so loading criteria
+ * back repopulates the filter fieldset. Folder scope is not stored
  * server-side and stays blank. Unknown rows are ignored, never thrown.
  */
 export function advancedFromSearchFields(
@@ -676,31 +897,29 @@ export function advancedFromSearchFields(
     if (row == null) {
       continue;
     }
-    if (
-      (row.operator ?? "").trim().toLowerCase() !==
-      SEARCH_SAVE_EQUAL_OPERATOR.toLowerCase()
-    ) {
-      continue;
-    }
+    const name = (row.fieldName ?? "").trim().toLowerCase();
+    const operator = (row.operator ?? "").trim().toLowerCase();
     const value = (row.fieldValue ?? "").trim();
     if (!value) {
       continue;
     }
-    switch ((row.fieldName ?? "").trim().toLowerCase()) {
-      case SEARCH_FIELD_CONTENT_TYPE:
-        next.contentType = value;
-        break;
-      case SEARCH_FIELD_WORKFLOW_STATE:
-        next.workflowState = value;
-        break;
-      case SEARCH_FIELD_AUTHOR:
-        next.author = value;
-        break;
-      case SEARCH_FIELD_CREATED_DATE:
-        next.createdDate = value;
-        break;
-      default:
-        break;
+    if (operator === SEARCH_SAVE_EQUAL_OPERATOR.toLowerCase()) {
+      switch (name) {
+        case SEARCH_FIELD_CONTENT_TYPE:
+          next.contentType = value;
+          break;
+        case SEARCH_FIELD_WORKFLOW_STATE:
+          next.workflowState = value;
+          break;
+        case SEARCH_FIELD_AUTHOR:
+          next.author = value;
+          break;
+        default:
+          break;
+      }
+    }
+    if (isDateRangeFieldName(name)) {
+      applyDateRangeRow(next, name, operator, value);
     }
   }
   return next;
@@ -710,8 +929,11 @@ export function advancedFromSearchFields(
  * Stored field rows the filter form cannot model (#8171 / #8264).
  *
  * <p>Mirrors {@link queryFromSearchFields} + {@link advancedFromSearchFields}:
- * the first {@code sys_title}/{@code like} row and every non-blank
- * {@code equal} row on the four structured field names are modeled (the form
+ * the first {@code sys_title}/{@code like} row, every non-blank
+ * {@code equal} row on the content type / workflow state / author field
+ * names, and every round-trippable date-range row on the created / modified
+ * date field names (see {@link parseModeledDateRange}; timestamp bounds the
+ * date inputs cannot represent stay unmodeled) are modeled (the form
  * round-trips them); every other row — other field names, other operators,
  * repeat title rows — is unmodeled. Field-name matching is case-insensitive,
  * mirroring {@code SearchAdaptor.applyFields}. Callers preserve these rows across
@@ -747,8 +969,14 @@ export function unmodeledSearchFields(
       value &&
       (name === SEARCH_FIELD_CONTENT_TYPE ||
         name === SEARCH_FIELD_WORKFLOW_STATE ||
-        name === SEARCH_FIELD_AUTHOR ||
-        name === SEARCH_FIELD_CREATED_DATE)
+        name === SEARCH_FIELD_AUTHOR)
+    ) {
+      continue;
+    }
+    if (
+      value &&
+      isDateRangeFieldName(name) &&
+      parseModeledDateRange(operator, value) != null
     ) {
       continue;
     }
@@ -1264,6 +1492,7 @@ export function buildSearchCriteria(
       : normalizeResultSortDirection(initialCriteria.sortOrder);
   return {
     ...initialCriteria,
+    ...buildDateRangeCriteria(adv, initialCriteria),
     query,
     startIndex,
     maxResults: pageSize,
@@ -2042,6 +2271,8 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     getSearchDetail = getSearchDetailApi,
     updateSavedSearch = saveSearchApi,
     onOpenInViews,
+    loadContentTypeOptions = loadContentTypeFilterOptions,
+    loadWorkflowStateOptions = loadWorkflowStateFilterOptions,
     onOpen,
     onReveal,
     selectedItemId,
@@ -2310,6 +2541,9 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
       <SearchFilters
         advanced={advanced}
         onChange={setAdvanced}
+        onClear={() => setAdvanced({ ...EMPTY_ADVANCED_CRITERIA })}
+        loadContentTypeOptions={loadContentTypeOptions}
+        loadWorkflowStateOptions={loadWorkflowStateOptions}
         folderPlaceholder={searchFolderPlaceholder(initialCriteria.folderPath)}
         onSubmitDraft={handleFiltersSubmit}
       />
@@ -2381,14 +2615,126 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
  * until Submit; a typed folder scope overrides the host folder, a blank
  * scope falls back to it, and blank text rows are omitted from the POST.
  */
+/** Load filter suggestions without rejecting — failures fall back to free text. */
+async function loadFilterOptionsSafely(
+  load: () => Promise<string[]>,
+): Promise<string[]> {
+  try {
+    const options = await load();
+    return Array.isArray(options)
+      ? options.filter(
+          (value) => typeof value === "string" && value.trim().length > 0,
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Native date-range filter group (From/To `input type=date`, #9917). */
+function DateRangeFilter(props: {
+  legend: string;
+  testIdPrefix: string;
+  from: string;
+  to: string;
+  onFrom: (value: string) => void;
+  onTo: (value: string) => void;
+}): React.JSX.Element {
+  const { legend, testIdPrefix, from, to, onFrom, onTo } = props;
+  const inputStyle = { padding: "4px 8px" };
+  const labelStyle = {
+    display: "flex",
+    flexDirection: "column" as const,
+    gap: 2,
+    fontSize: 12,
+    color: "#333",
+  };
+  return (
+    <fieldset
+      data-testid={`search-panel-filter-${testIdPrefix}-range`}
+      style={{
+        border: "1px solid #ccc",
+        borderRadius: 4,
+        padding: "4px 8px",
+        margin: 0,
+        display: "flex",
+        gap: 8,
+        alignItems: "flex-end",
+      }}
+    >
+      <legend style={{ fontSize: 13, color: "#333" }}>{legend}</legend>
+      <label style={labelStyle}>
+        {message(EXPLORER_MSG.SEARCH_FILTER_FROM)}
+        <input
+          type="date"
+          data-testid={`search-panel-filter-${testIdPrefix}-from`}
+          value={from}
+          onChange={(e) => onFrom(e.target.value)}
+          style={inputStyle}
+        />
+      </label>
+      <label style={labelStyle}>
+        {message(EXPLORER_MSG.SEARCH_FILTER_TO)}
+        <input
+          type="date"
+          data-testid={`search-panel-filter-${testIdPrefix}-to`}
+          value={to}
+          onChange={(e) => onTo(e.target.value)}
+          style={inputStyle}
+        />
+      </label>
+    </fieldset>
+  );
+}
+
+/**
+ * Structured criteria controls (#8112, selectors/date ranges/Clear filters
+ * #9917). Drafts stay local until Submit; content type and workflow state
+ * are catalog-suggested inputs that still accept free text; created and
+ * modified dates use native `type=date` ranges; Clear filters resets every
+ * draft without submitting.
+ */
 function SearchFilters(props: {
   advanced: SearchAdvancedCriteria;
   onChange: (next: SearchAdvancedCriteria) => void;
+  onClear: () => void;
+  loadContentTypeOptions: () => Promise<string[]>;
+  loadWorkflowStateOptions: () => Promise<string[]>;
   folderPlaceholder: string;
   /** Submit the current drafts (the fieldset sits outside the submit form). */
   onSubmitDraft: () => void;
 }): React.JSX.Element {
-  const { advanced, onChange, folderPlaceholder, onSubmitDraft } = props;
+  const {
+    advanced,
+    onChange,
+    onClear,
+    loadContentTypeOptions,
+    loadWorkflowStateOptions,
+    folderPlaceholder,
+    onSubmitDraft,
+  } = props;
+  const [contentTypeOptions, setContentTypeOptions] = useState<string[]>([]);
+  const [workflowStateOptions, setWorkflowStateOptions] = useState<string[]>(
+    [],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void loadFilterOptionsSafely(loadContentTypeOptions).then((options) => {
+      if (active && options.length > 0) {
+        setContentTypeOptions(options);
+      }
+    });
+    void loadFilterOptionsSafely(loadWorkflowStateOptions).then((options) => {
+      if (active && options.length > 0) {
+        setWorkflowStateOptions(options);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadContentTypeOptions, loadWorkflowStateOptions]);
+
   function set(key: keyof SearchAdvancedCriteria): (value: string) => void {
     return (value: string) => onChange({ ...advanced, [key]: value });
   }
@@ -2402,11 +2748,12 @@ function SearchFilters(props: {
   return (
     <fieldset
       data-testid="search-panel-filters"
-      style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}
+      style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8, alignItems: "flex-end" }}
       onKeyDown={(e) => {
         // Filter inputs sit outside the submit form; Enter runs the search
-        // with the current drafts instead of doing nothing.
-        if (e.key === "Enter") {
+        // with the current drafts instead of doing nothing. Buttons keep
+        // their native Enter activation (Clear filters must not submit).
+        if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
           e.preventDefault();
           onSubmitDraft();
         }
@@ -2430,6 +2777,7 @@ function SearchFilters(props: {
         message(EXPLORER_MSG.SEARCH_FILTER_CONTENT_TYPE),
         <input
           type="text"
+          list="search-panel-content-type-options"
           data-testid="search-panel-filter-content-type"
           value={advanced.contentType}
           onChange={(e) => set("contentType")(e.target.value)}
@@ -2440,6 +2788,7 @@ function SearchFilters(props: {
         message(EXPLORER_MSG.SEARCH_FILTER_WORKFLOW_STATE),
         <input
           type="text"
+          list="search-panel-workflow-state-options"
           data-testid="search-panel-filter-workflow-state"
           value={advanced.workflowState}
           onChange={(e) => set("workflowState")(e.target.value)}
@@ -2456,16 +2805,41 @@ function SearchFilters(props: {
           style={inputStyle}
         />,
       )}
-      {field(
-        message(EXPLORER_MSG.SEARCH_FILTER_CREATED_DATE),
-        <input
-          type="text"
-          data-testid="search-panel-filter-created-date"
-          value={advanced.createdDate}
-          onChange={(e) => set("createdDate")(e.target.value)}
-          style={inputStyle}
-        />,
-      )}
+      <DateRangeFilter
+        legend={message(EXPLORER_MSG.SEARCH_FILTER_CREATED_DATE)}
+        testIdPrefix="created"
+        from={advanced.createdFrom}
+        to={advanced.createdTo}
+        onFrom={set("createdFrom")}
+        onTo={set("createdTo")}
+      />
+      <DateRangeFilter
+        legend={message(EXPLORER_MSG.SEARCH_FILTER_MODIFIED_DATE)}
+        testIdPrefix="modified"
+        from={advanced.modifiedFrom}
+        to={advanced.modifiedTo}
+        onFrom={set("modifiedFrom")}
+        onTo={set("modifiedTo")}
+      />
+      <button
+        type="button"
+        data-testid="search-panel-filter-clear"
+        disabled={!hasAdvancedFilterDrafts(advanced)}
+        onClick={onClear}
+        style={{ alignSelf: "flex-end", padding: "4px 10px" }}
+      >
+        {message(EXPLORER_MSG.SEARCH_FILTER_CLEAR)}
+      </button>
+      <datalist id="search-panel-content-type-options">
+        {contentTypeOptions.map((option) => (
+          <option key={option} value={option} />
+        ))}
+      </datalist>
+      <datalist id="search-panel-workflow-state-options">
+        {workflowStateOptions.map((option) => (
+          <option key={option} value={option} />
+        ))}
+      </datalist>
     </fieldset>
   );
 }

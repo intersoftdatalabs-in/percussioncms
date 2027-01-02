@@ -1109,7 +1109,7 @@ public class SearchAdaptor implements ISearchAdaptor {
       row.setFieldName(sf.getFieldName());
       row.setDisplayName(sf.getDisplayName());
       row.setOperator(sf.getOperator());
-      row.setFieldValue(sf.getFieldValue());
+      row.setFieldValue(restFieldValue(sf));
       row.setFieldType(sf.getFieldType());
       row.setPosition(sf.getPosition());
       out.add(row);
@@ -1550,7 +1550,45 @@ public class SearchAdaptor implements ISearchAdaptor {
       throw new IllegalArgumentException(
           "field value must not exceed " + PSSearchField.FIELDVALUE_LENGTH + " characters");
     }
+    if (PSSearchField.OP_BETWEEN.equalsIgnoreCase(op)) {
+      List<String> bounds = splitBetweenValues(v);
+      if (bounds != null) {
+        field.setFieldValues(op, bounds);
+        return;
+      }
+    }
     field.setFieldValue(op, v);
+  }
+
+  /**
+   * Split a REST {@code between} criterion ({@code "from,to"}) into the two field values the
+   * native {@link PSSearchField#OP_BETWEEN} contract expects (#9917). Returns {@code null} when the
+   * value has no comma (falls back to the single-value path).
+   */
+  static List<String> splitBetweenValues(String raw) {
+    if (raw == null) {
+      return null;
+    }
+    int comma = raw.indexOf(',');
+    if (comma < 0) {
+      return null;
+    }
+    return List.of(raw.substring(0, comma).trim(), raw.substring(comma + 1).trim());
+  }
+
+  /**
+   * REST wire value for a persisted field criterion: native {@code between} holds two values, so
+   * join them as {@code "from,to"} to round-trip the single-string {@link SearchFieldSummary}
+   * contract (#9917). Every other operator keeps the first value as before.
+   */
+  static String restFieldValue(PSSearchField field) {
+    if (PSSearchField.OP_BETWEEN.equalsIgnoreCase(field.getOperator())) {
+      List<String> values = field.getFieldValues();
+      if (values != null && values.size() >= 2) {
+        return values.get(0) + "," + values.get(1);
+      }
+    }
+    return field.getFieldValue();
   }
 
   /**

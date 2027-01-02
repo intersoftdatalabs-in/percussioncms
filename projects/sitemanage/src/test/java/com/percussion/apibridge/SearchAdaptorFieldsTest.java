@@ -119,6 +119,35 @@ class SearchAdaptorFieldsTest {
   }
 
   @Test
+  void applyAndMapBetweenDateRangeRoundTripsCommaValue() throws Exception {
+    PSSearch domain = new PSSearch();
+    domain.setInternalName("RangeSearch");
+    SearchAdaptor.applyFields(
+        domain,
+        List.of(field("sys_contentcreateddate", "between", "2026-01-01,2026-01-31", 0)));
+
+    List<PSSearchField> persisted = collectFields(domain);
+    assertEquals(1, persisted.size());
+    assertEquals(PSSearchField.OP_BETWEEN, persisted.get(0).getOperator());
+    assertEquals(List.of("2026-01-01", "2026-01-31"), persisted.get(0).getFieldValues());
+
+    List<SearchFieldSummary> mapped = SearchAdaptor.mapFields(domain.getFieldContainer());
+    assertEquals(1, mapped.size());
+    assertEquals("between", mapped.get(0).getOperator());
+    assertEquals("2026-01-01,2026-01-31", mapped.get(0).getFieldValue());
+  }
+
+  @Test
+  void applyFieldValueBetweenWithoutCommaFallsBackToSingleValue() throws Exception {
+    PSSearchField field = new PSSearchField("sys_contentcreateddate", "Created", "", PSSearchField.TYPE_DATE, "");
+    SearchAdaptor.applyFieldValue(field, PSSearchField.OP_BETWEEN, "2026-01-01");
+
+    assertEquals(PSSearchField.OP_BETWEEN, field.getOperator());
+    assertEquals(List.of("2026-01-01", ""), field.getFieldValues());
+    assertEquals("2026-01-01,", SearchAdaptor.restFieldValue(field));
+  }
+
+  @Test
   void applyWritableFields_reordersExistingCriteria() throws Exception {
     PSSearch domain = new PSSearch();
     domain.setInternalName("MySearch");

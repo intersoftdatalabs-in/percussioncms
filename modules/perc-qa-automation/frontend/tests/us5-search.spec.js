@@ -146,7 +146,8 @@ test.describe("US5 P-Search — search panel (FR-017)", () => {
     { tag: ["@explorer", "@search", "@smoke"] },
     async ({ page }) => {
       const panel = await openSearchPanel(page);
-      // Structured criteria fieldset with the five filter inputs.
+      // Structured criteria fieldset with the filter controls (#9917 adds
+      // selector suggestions, native date ranges, and Clear filters).
       await expect(
         panel.locator('[data-testid="search-panel-filters"]'),
       ).toBeVisible();
@@ -155,7 +156,11 @@ test.describe("US5 P-Search — search panel (FR-017)", () => {
         "search-panel-filter-content-type",
         "search-panel-filter-workflow-state",
         "search-panel-filter-author",
-        "search-panel-filter-created-date",
+        "search-panel-filter-created-from",
+        "search-panel-filter-created-to",
+        "search-panel-filter-modified-from",
+        "search-panel-filter-modified-to",
+        "search-panel-filter-clear",
       ]) {
         await expect(panel.locator(`[data-testid="${testId}"]`)).toBeVisible();
       }

@@ -37,6 +37,23 @@ public class PSSearchCriteria {
   private Integer formatId;
   private Map<String, String> searchFields;
   private String folderPath;
+  /**
+   * Optional inclusive lower bound (ISO {@code yyyy-MM-dd}) for {@code sys_contentcreateddate}
+   * (#9917).
+   */
+  private String createdFrom;
+  /** Optional inclusive upper bound (ISO {@code yyyy-MM-dd}) for {@code sys_contentcreateddate}. */
+  private String createdTo;
+  /**
+   * Optional inclusive lower bound (ISO {@code yyyy-MM-dd}) for {@code
+   * sys_contentlastmodifieddate} (#9917).
+   */
+  private String modifiedFrom;
+  /**
+   * Optional inclusive upper bound (ISO {@code yyyy-MM-dd}) for {@code
+   * sys_contentlastmodifieddate}.
+   */
+  private String modifiedTo;
 
   public String getFolderPath() {
     return folderPath;
@@ -44,6 +61,38 @@ public class PSSearchCriteria {
 
   public void setFolderPath(String folderPath) {
     this.folderPath = folderPath;
+  }
+
+  public String getCreatedFrom() {
+    return createdFrom;
+  }
+
+  public void setCreatedFrom(String createdFrom) {
+    this.createdFrom = createdFrom;
+  }
+
+  public String getCreatedTo() {
+    return createdTo;
+  }
+
+  public void setCreatedTo(String createdTo) {
+    this.createdTo = createdTo;
+  }
+
+  public String getModifiedFrom() {
+    return modifiedFrom;
+  }
+
+  public void setModifiedFrom(String modifiedFrom) {
+    this.modifiedFrom = modifiedFrom;
+  }
+
+  public String getModifiedTo() {
+    return modifiedTo;
+  }
+
+  public void setModifiedTo(String modifiedTo) {
+    this.modifiedTo = modifiedTo;
   }
 
   /**
@@ -140,6 +189,12 @@ public class PSSearchCriteria {
       return false;
     }
     if (StringUtils.isNotBlank(searchType)) {
+      return false;
+    }
+    if (StringUtils.isNotBlank(createdFrom)
+        || StringUtils.isNotBlank(createdTo)
+        || StringUtils.isNotBlank(modifiedFrom)
+        || StringUtils.isNotBlank(modifiedTo)) {
       return false;
     }
     return true;
