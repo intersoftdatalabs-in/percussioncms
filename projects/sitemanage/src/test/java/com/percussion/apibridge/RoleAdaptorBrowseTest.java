@@ -41,6 +41,7 @@ import com.percussion.services.workflow.IPSWorkflowService;
 import com.percussion.services.workflow.data.PSWorkflow;
 import com.percussion.services.workflow.data.PSWorkflowRole;
 import com.percussion.utils.guid.IPSGuid;
+import com.percussion.webservices.PSErrorResultsException;
 import com.percussion.webservices.security.IPSSecurityDesignWs;
 import jakarta.ws.rs.WebApplicationException;
 import java.util.Arrays;
@@ -224,6 +225,113 @@ class RoleAdaptorBrowseTest {
     assertEquals("Alpha", catalog.getRoles().get(0).getName());
     assertEquals("beta", catalog.getRoles().get(1).getName());
     assertTrue(byName(catalog, "beta").getCommunities().isEmpty());
+  }
+
+  @Test
+  void browse_partialCommunityLoadUsesAvailableResultAndCatalogNameFallback() throws Exception {
+    IPSGuid authorGuid = guid(101);
+    IPSGuid defaultGuid = guid(201);
+    IPSGuid missingGuid = guid(202);
+    IPSCatalogSummary authorSum = roleSummary("Author", null, authorGuid);
+    IPSCatalogSummary defaultSum = communitySummary("Default", defaultGuid);
+    IPSCatalogSummary missingSum = communitySummary("Missing", missingGuid);
+    PSCommunity loaded = community("  ", defaultGuid, List.of(authorGuid));
+    PSErrorResultsException partial = new PSErrorResultsException();
+    partial.addResult(defaultGuid, loaded);
+    when(securityDesignWs.findRoles(isNull())).thenReturn(List.of(authorSum));
+    when(securityDesignWs.findCommunities(isNull())).thenReturn(List.of(defaultSum, missingSum));
+    when(securityDesignWs.loadCommunities(anyList(), anyBoolean(), anyBoolean(), any(), any()))
+        .thenThrow(partial);
+    when(workflowService.findWorkflowsByName(null)).thenReturn(List.of());
+
+    RoleBrowseCatalog catalog = adaptor.browseRoles(null, null);
+    RoleBrowseEntry author = byName(catalog, "Author");
+    assertEquals(List.of("Default"), author.getCommunities());
+    assertEquals(List.of(RoleBrowseGroup.COMMUNITY.getWireValue()), author.getGroups());
+  }
+
+  @Test
+  void browse_communityLoadRuntimeFailureIs500() throws Exception {
+    IPSCatalogSummary authorSum = roleSummary("Author", null, guid(101));
+    IPSCatalogSummary defaultSum = communitySummary("Default", guid(201));
+    when(securityDesignWs.findRoles(isNull())).thenReturn(List.of(authorSum));
+    when(securityDesignWs.findCommunities(isNull())).thenReturn(List.of(defaultSum));
+    when(securityDesignWs.loadCommunities(anyList(), anyBoolean(), anyBoolean(), any(), any()))
+        .thenThrow(new RuntimeException("community service down"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.browseRoles(null, null));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void browse_skipsNilCommunitiesBlankNamesAndUnmappedRoleGuids() throws Exception {
+    IPSGuid authorGuid = guid(101);
+    IPSGuid defaultGuid = guid(201);
+    IPSGuid fallbackGuid = guid(202);
+    IPSGuid noRolesGuid = guid(203);
+    IPSGuid unmappedGuid = guid(999);
+    IPSCatalogSummary authorSum = roleSummary("Author", null, authorGuid);
+    IPSCatalogSummary noGuidSum = communitySummary("NoGuid", null);
+    IPSCatalogSummary defaultSum = communitySummary("Default", defaultGuid);
+    IPSCatalogSummary fallbackSum = communitySummary("Fallback", fallbackGuid);
+    IPSCatalogSummary noRolesSum = communitySummary("NoRoles", noRolesGuid);
+    PSCommunity defaultCommunity =
+        community("Default", defaultGuid, Arrays.asList(authorGuid, null, unmappedGuid));
+    PSCommunity fallbackCommunity = community(null, fallbackGuid, List.of(authorGuid));
+    PSCommunity noRolesCommunity = community("NoRoles", noRolesGuid, null);
+    PSCommunity blankUnmatched = community("   ", unmappedGuid, List.of(authorGuid));
+    List<IPSCatalogSummary> communityCatalog =
+        Arrays.asList(null, noGuidSum, defaultSum, fallbackSum, noRolesSum);
+    List<PSCommunity> loadedCommunities =
+        Arrays.asList(null, defaultCommunity, fallbackCommunity, noRolesCommunity, blankUnmatched);
+    when(securityDesignWs.findRoles(isNull())).thenReturn(List.of(authorSum));
+    when(securityDesignWs.findCommunities(isNull())).thenReturn(communityCatalog);
+    when(securityDesignWs.loadCommunities(anyList(), anyBoolean(), anyBoolean(), any(), any()))
+        .thenReturn(loadedCommunities);
+    when(workflowService.findWorkflowsByName(null)).thenReturn(List.of());
+
+    RoleBrowseCatalog catalog = adaptor.browseRoles(null, null);
+    RoleBrowseEntry author = byName(catalog, "Author");
+    assertEquals(List.of("Default", "Fallback"), author.getCommunities());
+    assertEquals(List.of(RoleBrowseGroup.COMMUNITY.getWireValue()), author.getGroups());
+  }
+
+  @Test
+  void browse_nullLoadedCommunitiesLeavesRolesUnassigned() throws Exception {
+    IPSCatalogSummary authorSum = roleSummary("Author", null, guid(101));
+    IPSCatalogSummary defaultSum = communitySummary("Default", guid(201));
+    when(securityDesignWs.findRoles(isNull())).thenReturn(List.of(authorSum));
+    when(securityDesignWs.findCommunities(isNull())).thenReturn(List.of(defaultSum));
+    when(securityDesignWs.loadCommunities(anyList(), anyBoolean(), anyBoolean(), any(), any()))
+        .thenReturn(null);
+    when(workflowService.findWorkflowsByName(null)).thenReturn(List.of());
+
+    RoleBrowseCatalog catalog = adaptor.browseRoles(null, null);
+    RoleBrowseEntry author = byName(catalog, "Author");
+    assertTrue(author.getCommunities().isEmpty());
+    assertEquals(List.of(RoleBrowseGroup.UNASSIGNED.getWireValue()), author.getGroups());
+  }
+
+  @Test
+  void browse_nullCommunityCatalogLeavesRolesUnassigned() throws Exception {
+    IPSCatalogSummary authorSum = roleSummary("Author", null, guid(101));
+    when(securityDesignWs.findRoles(isNull())).thenReturn(List.of(authorSum));
+    when(securityDesignWs.findCommunities(isNull())).thenReturn(null);
+    when(workflowService.findWorkflowsByName(null)).thenReturn(List.of());
+
+    RoleBrowseCatalog catalog = adaptor.browseRoles(null, null);
+    RoleBrowseEntry author = byName(catalog, "Author");
+    assertTrue(author.getCommunities().isEmpty());
+    assertEquals(List.of(RoleBrowseGroup.UNASSIGNED.getWireValue()), author.getGroups());
+  }
+
+  private static PSCommunity community(String name, IPSGuid guid, List<IPSGuid> roles) {
+    PSCommunity c = mock(PSCommunity.class);
+    when(c.getName()).thenReturn(name);
+    when(c.getGUID()).thenReturn(guid);
+    when(c.getRoleAssociations()).thenReturn(roles);
+    return c;
   }
 
   private static RoleBrowseEntry byName(RoleBrowseCatalog catalog, String name) {
