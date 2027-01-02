@@ -323,4 +323,55 @@ public class PSSsoAccountLinkDaoHermeticTest extends PSHermeticH2SpringTestSuppo
     assertEquals("alice", dao.resolveLinkedUserName("corp", "sub-db").orElseThrow());
     assertTrue(dao.findLink("corp", "sub-legacy").isEmpty());
   }
+
+  @Test
+  public void legacyImportRecordsMarkerWhenTableNonEmptyButLegacyPayloadEmpty() {
+    PSSsoAccountLinkDao dao = newNode();
+    dao.link("corp", "OIDC", "sub-db", "alice");
+    assertFalse(dao.isLegacyImportRecorded());
+
+    // DB already holds links and this node's legacy payload is empty: nothing left to
+    // import, so the marker must still be recorded (#9966) — otherwise SSO_ACCOUNT_LINKS
+    // readiness stays at pending-import WARN indefinitely.
+    assertTrue(dao.importLegacyLinksIfNeeded(List.of()));
+    assertTrue(dao.isLegacyImportRecorded());
+    assertEquals(1, dao.linkCount());
+    assertEquals("alice", dao.resolveLinkedUserName("corp", "sub-db").orElseThrow());
+
+    // Idempotent: repeated calls (even with now-valid links) record nothing new and
+    // never insert the legacy payload over the existing database links.
+    assertFalse(dao.importLegacyLinksIfNeeded(List.of()));
+    assertFalse(
+        dao.importLegacyLinksIfNeeded(
+            List.of(new PSSsoLinkedIdentity("corp", "OIDC", "sub-legacy", "bob", 0L))));
+    assertTrue(dao.isLegacyImportRecorded());
+    assertEquals(1, dao.linkCount());
+    assertTrue(dao.findLink("corp", "sub-legacy").isEmpty());
+  }
+
+  @Test
+  public void legacyImportRecordsMarkerWhenTableNonEmptyButLegacyPayloadHasNoValidLinks() {
+    PSSsoAccountLinkDao dao = newNode();
+    PSSsoAccountLinkDao otherNode = newNode();
+    dao.link("corp", "OIDC", "sub-db", "alice");
+    assertFalse(otherNode.isLegacyImportRecorded());
+
+    // Every legacy entry is malformed, so validLinks() yields an empty list even though
+    // the payload itself is non-empty.
+    List<PSSsoLinkedIdentity> malformed =
+        List.of(
+            new PSSsoLinkedIdentity("../evil", "OIDC", "s", "alice", 0L),
+            new PSSsoLinkedIdentity("corp", "LDAP", "s", "alice", 0L),
+            new PSSsoLinkedIdentity("corp", "OIDC", "  ", "alice", 0L));
+
+    assertTrue(dao.importLegacyLinksIfNeeded(malformed));
+    assertTrue(otherNode.isLegacyImportRecorded());
+    assertEquals(1, dao.linkCount());
+    assertEquals("alice", dao.resolveLinkedUserName("corp", "sub-db").orElseThrow());
+    assertTrue(dao.findLink("corp", "s").isEmpty());
+
+    // A null payload on the same non-empty table is likewise a no-op after the marker.
+    assertFalse(dao.importLegacyLinksIfNeeded(null));
+    assertEquals(1, dao.linkCount());
+  }
 }
