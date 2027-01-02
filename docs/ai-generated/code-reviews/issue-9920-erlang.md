@@ -10,7 +10,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 10 analyzed
+- Files: 11 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -31,10 +31,10 @@ _No issues._
 
 codex review unavailable: usage limit hit (fallback used).
 
-No actionable regressions.
+No `[BLOCK]` findings — the diff is scoped to #9920, preserves cross-platform portability, wires Spring/constructors cleanly, and includes unit tests, Playwright coverage, and `product-docs/8.2/admin/content-explorer.md`.
 
-### Summary of reviewed diff (`origin/main...HEAD`, `d9acc20114`)
-- **[PreferencesAdaptor.java](projects/sitemanage/src/main/java/com/percussion/apibridge/PreferencesAdaptor.java)**: Fixes `deletePreference` to match persisted rows by case-insensitive `name`, `category`, and `context` (defaulting blanks to `sys_preferences` / `private`) instead of calling `session.getUserProperties().contains(pref)`. Covered by [PreferencesAdaptorDeleteTest.java](projects/sitemanage/src/test/java/com/percussion/apibridge/PreferencesAdaptorDeleteTest.java).
-- **[preferencesApi.ts](WebUI/src/main/ts/api/contentExplorer/preferencesApi.ts)**: Thin typed wrapper over the shared `/services/preferences` client; category (`content_explorer`), context (`private`), and preference names all stay within `PSX_PERSISTEDPROPERTYVALUES` column limits.
-- **[DetailList.tsx](WebUI/src/main/ts/contentExplorer/DetailList.tsx)**: Hydrates from `localStorage` first, reconciles with server prefs on mount, debounces server PUTs (`500ms`), and implements "Reset to default" clearing both server and `localStorage` keys (via `resetNonce` so state effects don't rewrite defaults).
-- **Companions**: Includes unit tests (`contentExplorerPreferencesApi.test.ts`, `DetailList.preferencesSync.test.tsx`), Playwright specs (`explorer-detail-preferences.spec.js`, updated columns/density specs), and [content-explorer.md](product-docs/8.2/admin/content-explorer.md) documentation.
+### [NON-BLOCKING]
+- [`WebUI/src/main/ts/contentExplorer/DetailList.tsx`](WebUI/src/main/ts/contentExplorer/DetailList.tsx) (debounced server persistence `useEffect`): `lastPersistedPrefsSerialized.current = snapshot` is assigned inside `setTimeout` before `saveExplorerViewPreferences(...)` resolves, so a failed PUT won't retry that exact snapshot until the user makes another change (acceptable since `localStorage` retains the change offline).
+- [`projects/sitemanage/src/main/java/com/percussion/apibridge/PreferencesAdaptor.java`](projects/sitemanage/src/main/java/com/percussion/apibridge/PreferencesAdaptor.java) (`deletePreference`): matching `name` case-insensitively with normalized `category`/`context` against `findPersistentPropertiesByName(session.getRealAuthenticatedUserEntry())` fixes the previous `session.getUserProperties().contains(pref)` bug cleanly.
+
+Verdict: **no actionable regressions** (`[BLOCK]` count: 0).
