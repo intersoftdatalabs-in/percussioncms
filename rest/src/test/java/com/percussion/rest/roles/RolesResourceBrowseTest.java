@@ -111,7 +111,7 @@ public class RolesResourceBrowseTest {
         assertThrows(WebApplicationException.class, () -> bare.updateRole(null, null, null, named));
     assertEquals(503, update.getResponse().getStatus());
     WebApplicationException find =
-        assertThrows(WebApplicationException.class, () -> bare.findRoles());
+        assertThrows(WebApplicationException.class, () -> bare.findRoles("*"));
     assertEquals(503, find.getResponse().getStatus());
     WebApplicationException delete =
         assertThrows(WebApplicationException.class, () -> bare.deleteRole("Author"));

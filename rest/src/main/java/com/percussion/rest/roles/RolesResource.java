@@ -338,12 +338,23 @@ public class RolesResource {
     return selected > 1;
   }
 
-  /** Find available roles on the system by % wild card pattern. */
+  /**
+   * Find available roles on the system by % wild card pattern.
+   *
+   * <p>The {@code pattern} path segment is honored (like {@code UsersResource.findUsers}): the
+   * container-decoded value is passed to the adaptor, where {@code %} matches any sequence,
+   * {@code _} matches a single character, and matching is case-insensitive. The segment {@code *}
+   * is the all-match alias clients send because Jetty rejects an encoded {@code %25} segment
+   * (#9848); {@code *}, {@code %}, and a blank pattern all return the full catalog.
+   */
   @GET
   @Path("/list/{pattern}")
   @Produces(MediaType.APPLICATION_JSON)
   @Operation(
       summary = "Find available roles on the system by % wild card pattern",
+      description =
+          "Returns roles whose names match the % wild card pattern (case-insensitive; _ matches a"
+              + " single character). The segments * and % (URL-encoded as %25) return every role.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -352,15 +363,36 @@ public class RolesResource {
                 @Content(array = @ArraySchema(schema = @Schema(implementation = Role.class)))),
         @ApiResponse(responseCode = "500", description = "Error")
       })
-  public RoleList findRoles() {
+  public RoleList findRoles(
+      @Parameter(
+              description =
+                  "% wild card pattern matched against role names; * or % returns all roles.",
+              name = "pattern")
+          @PathParam("pattern")
+          String pattern) {
     try {
-      var ret = requireAdaptor().findRoles(uriInfo.getBaseUri(), "%");
-      return new RoleList(ret);
+      // JAX-RS delivers @PathParam values already decoded (no @Encoded), so the pattern must be
+      // used verbatim here. Decoding again corrupts valid patterns: the wire form %25Ad* arrives
+      // as "%Ad*", and a second %XX decode would replace "%Ad" with U+FFFD and match nothing.
+      var ret =
+          requireAdaptor()
+              .findRoles(
+                  uriInfo != null ? uriInfo.getBaseUri() : null,
+                  normalizeFindRolesPattern(pattern));
+      return ret == null ? new RoleList() : new RoleList(ret);
     } catch (BackendException e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       throw new WebApplicationException(e);
     }
+  }
+
+  /** {@code *} (all-match alias, #9848) and blank patterns become the {@code %} all-match. */
+  static String normalizeFindRolesPattern(String pattern) {
+    if (pattern == null || pattern.isBlank() || "*".equals(pattern)) {
+      return "%";
+    }
+    return pattern;
   }
 
   /**

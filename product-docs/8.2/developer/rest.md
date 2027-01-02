@@ -872,7 +872,7 @@ Existing role get / list / create-update / delete remain:
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/services/roles/{roleName}` | Load one role |
-| `GET` | `/services/roles/list/{pattern}` | Find roles by pattern |
+| `GET` | `/services/roles/list/{pattern}` | Find roles whose names match the pattern (`%` any sequence, `_` one character, case-insensitive; `*` or `%` returns every role) |
 | `PUT` | `/services/roles/?create=true` | Create a role (does not update an existing name) |
 | `PUT` | `/services/roles/?update=true` | Update an existing role's description only (404 if missing; does not change members or the home page) |
 | `PUT` | `/services/roles/?homePage=true` | Update an existing role's home page only (404 if missing). Blank `homePage` clears it. Unknown values are 400. Does not change the description or members. Do not combine with `create=true` or `update=true` |
