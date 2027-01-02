@@ -468,11 +468,21 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     NameIdExtraction nameIdExtraction = extractNameId(assertion);
     Map<String, List<String>> attributes = extractAttributes(assertion);
     String nameId = nameIdExtraction.nameId();
+    // Extended NameID canonicalization (#9952): kerberos / X509SubjectName /
+    // WindowsDomainQualifiedName values are validated and canonicalized (realm/domain
+    // upper-casing, RFC 2253 DN normalization) before they can become an account-link key,
+    // so the same principal asserted with different casing/spacing resolves one link.
+    // Malformed values fail closed here, before replay recording and any mapping; the raw
+    // asserted NameID stays the result subject for Single Logout. The canonical form is
+    // only the NameID selector — a configured stable attribute still wins below (#9422).
+    String canonicalNameId = canonicalExtendedNameId(cfg, nameIdExtraction);
     // Stable-attribute account selection (#9422): a configured stable authenticated attribute
     // is resolved before any NameID/link-key mapping, so account selection, JIT naming, and
     // account linking use the stable attribute value and never an ephemeral NameID. Without
     // one configured, the NameID remains the selector exactly as before.
-    String accountSelector = resolveAccountSelector(cfg, nameId, attributes);
+    String accountSelector =
+        resolveAccountSelector(
+            cfg, canonicalNameId != null ? canonicalNameId : nameId, attributes);
     // Explicit account link wins (#8981, #9354): a linked (opaque) selector resolves to its CMS
     // user even when the selector itself is not a CMS user name, and a profile-linking
     // handshake (pending state carries the already-authenticated CMS user) resolves to that
@@ -801,6 +811,30 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       return null;
     }
     return StringUtils.trimToNull(statements.get(0).getAttribute("SessionIndex"));
+  }
+
+  /**
+   * Canonicalizes the asserted NameID when the configured format — or, failing that, the
+   * assertion's own {@code Format} — is an extended format (#9952). Returns {@code null} for
+   * every other format (raw-subject handling unchanged). Malformed values for an extended
+   * format fail closed with {@code INVALID_NAME_ID}; the canonicalizer's message never
+   * echoes the asserted value.
+   */
+  private static String canonicalExtendedNameId(SsoIdpConfig cfg, NameIdExtraction extraction)
+      throws PSSsoSamlException {
+    String configuredFormat = cfg.effectiveNameIdFormat();
+    String format =
+        SsoSamlNameIdCanonicalizer.isExtendedFormat(configuredFormat)
+            ? configuredFormat
+            : extraction.nameIdFormat();
+    if (!SsoSamlNameIdCanonicalizer.isExtendedFormat(format)) {
+      return null;
+    }
+    try {
+      return SsoSamlNameIdCanonicalizer.canonicalize(format, extraction.nameId());
+    } catch (IllegalArgumentException e) {
+      throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is not usable");
+    }
   }
 
   /**

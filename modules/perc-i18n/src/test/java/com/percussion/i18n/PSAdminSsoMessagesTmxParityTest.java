@@ -67,7 +67,8 @@ import org.xml.sax.InputSource;
  * plus the 2 OIDC private_key_jwt rollover keys under #9659, taking the pin to 174 TUs, plus the
  * 16 configuration bundle export/import keys under #9568, taking the pin to 190 TUs, plus the 6
  * SAML claim-mapping dry-run preview hint/result keys under #9564, taking the pin to 196 TUs,
- * plus the 6 SP keypair promotion keys under #9799, taking the pin to 202 TUs):
+ * plus the 6 SP keypair promotion keys under #9799, taking the pin to 202 TUs, plus the
+ * extended-NameID help key under #9952):
  * every TU in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
@@ -109,9 +110,10 @@ public class PSAdminSsoMessagesTmxParityTest {
    * keys at #9567, plus the 2 OIDC private_key_jwt rollover keys at #9659, plus the 16
    * configuration bundle export/import keys at #9568, plus the 6 SAML claim-mapping dry-run
    * preview hint/result keys at #9564, plus the 6 SP keypair promotion keys at #9799, plus the
-   * 6 provider-scoped active SSO session inspection / kill-switch keys at #9911; 208 total).
+   * 6 provider-scoped active SSO session inspection / kill-switch keys at #9911, plus the
+   * extended-NameID help key at #9952; 209 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 208;
+  private static final int EXPECTED_TOTAL_COUNT = 209;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

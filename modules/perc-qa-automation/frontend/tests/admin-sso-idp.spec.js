@@ -41,6 +41,7 @@ const POLICY_PROVIDER_ID = `qa-sso-policy-${Date.now() + 4}`;
 const PROTO_PROVIDER_ID = `qa-sso-proto-${Date.now() + 5}`;
 const METADATA_PROVIDER_ID = `qa-sso-metadata-${Date.now() + 6}`;
 const TRANSIENT_PROVIDER_ID = `qa-sso-transient-${Date.now() + 7}`;
+const EXTENDED_NAMEID_PROVIDER_ID = `qa-sso-extnameid-${Date.now() + 17}`;
 const RETRY_PROVIDER_ID = `qa-sso-retry-${Date.now() + 8}`;
 const PKJWT_PROVIDER_ID = `qa-sso-pkjwt-${Date.now() + 9}`;
 const BIND_PROVIDER_ID = `qa-sso-bind-${Date.now() + 10}`;
@@ -200,6 +201,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       PROTO_PROVIDER_ID,
       METADATA_PROVIDER_ID,
       TRANSIENT_PROVIDER_ID,
+      EXTENDED_NAMEID_PROVIDER_ID,
       RETRY_PROVIDER_ID,
       PKJWT_PROVIDER_ID,
       BIND_PROVIDER_ID,
@@ -989,10 +991,11 @@ test.describe("Admin SSO Providers (#8978)", () => {
     // Transient is offered gated on a Stable Attribute (#9416): ephemeral per-login IDs
     // cannot identify a returning user, so the option stays disabled while the Stable
     // Attribute field is blank and enables once one is entered. Options are blank
-    // (unspecified default), persistent, transient, and emailAddress.
+    // (unspecified default), persistent, transient, emailAddress, and the three extended
+    // formats (kerberos, X509SubjectName, WindowsDomainQualifiedName, #9952).
     await expect(
       page.getByTestId("sso-idp-nameid-format").locator("option"),
-    ).toHaveCount(4);
+    ).toHaveCount(7);
     await expect(page.getByTestId("sso-idp-stable-attribute")).toBeVisible();
     await expect(page.getByTestId("sso-idp-transient-stable-help")).toBeVisible();
     const transientOption = page
@@ -1296,6 +1299,50 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page.getByTestId("sso-idp-save").click();
     await expect(page.getByTestId("sso-idp-form-errors")).toBeVisible();
     await expect(page.getByTestId("sso-idp-form-errors")).toContainText(/Stable Attribute/);
+    await page.getByTestId("sso-idp-cancel").click();
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+  });
+
+  test("saves an extended kerberos NameID format and prefills it on edit (#9952)", async ({
+    page,
+  }) => {
+    const KERBEROS_URN = "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos";
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(EXTENDED_NAMEID_PROVIDER_ID);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    // Extended formats need no Stable Attribute gate; the canonicalization help shows
+    // while one is selected.
+    await expect(page.getByTestId("sso-idp-extended-nameid-help")).toHaveCount(0);
+    await page
+      .getByTestId("sso-idp-nameid-format")
+      .selectOption(KERBEROS_URN);
+    await expect(page.getByTestId("sso-idp-extended-nameid-help")).toBeVisible();
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${EXTENDED_NAMEID_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText("SAML");
+
+    // Edit: the extended format round-trips through the server.
+    await page.getByTestId(`sso-idp-edit-${EXTENDED_NAMEID_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-nameid-format")).toHaveValue(
+      KERBEROS_URN,
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9952-saml-extended-nameid.png",
+      ),
+    });
     await page.getByTestId("sso-idp-cancel").click();
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });

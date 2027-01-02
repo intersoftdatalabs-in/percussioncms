@@ -165,6 +165,13 @@ class SsoSamlLoginServiceTest {
     adaptor.saveConfig(PROVIDER, body);
   }
 
+  private void configureNameIdFormat(
+      boolean jit, List<ClaimRoleMapping> mappings, String nameIdFormat) {
+    SsoIdpConfig body = samlBody(jit, mappings);
+    body.setNameIdFormat(nameIdFormat);
+    adaptor.saveConfig(PROVIDER, body);
+  }
+
   private static PSSsoSamlLoginState pending(long createdAt) {
     return new PSSsoSamlLoginState(
         PROVIDER, REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", createdAt);
@@ -1378,6 +1385,157 @@ class SsoSamlLoginServiceTest {
     assertEquals(opaqueSubject, result.linkSubject(), "no stable attribute: NameID is the selector");
     assertEquals(List.of("Viewer", "Editor"), result.roles());
     assertEquals("alice", links.resolveLinkedUserName(PROVIDER, opaqueSubject).orElseThrow());
+  }
+
+  // ------------------------------------------------ extended NameID formats (#9952)
+
+  @Test
+  void linkedKerberosNameIdResolvesByCanonicalRealmCase() throws Exception {
+    // #9952: the link is stored under the canonical kerberos principal (realm
+    // upper-cased); an assertion whose realm casing differs still resolves it, while the
+    // raw asserted value stays the Single Logout subject.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    links.link(PROVIDER, "SAML", "alice@EXAMPLE.COM", "alice");
+    configureNameIdFormat(
+        false,
+        List.of(new ClaimRoleMapping("groups", null, "Editor")),
+        SsoIdpConfig.NAMEID_FORMAT_KERBEROS);
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "alice@Example.Com";
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_KERBEROS;
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals("alice", result.userName());
+    assertEquals("alice@Example.Com", result.subject(), "raw NameID stays the SLO subject");
+    assertEquals("alice@EXAMPLE.COM", result.linkSubject(), "canonical form is the link key");
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_KERBEROS, result.nameIdFormat());
+  }
+
+  @Test
+  void linkedX509NameIdResolvesByCanonicalDn() throws Exception {
+    // #9952: DN type casing and separator spacing differences canonicalize away, so the
+    // link recorded under the canonical DN resolves a loosely-formatted assertion.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    links.link(PROVIDER, "SAML", "CN=Alice Adams,OU=People,DC=example,DC=com", "alice");
+    configureNameIdFormat(
+        false,
+        List.of(new ClaimRoleMapping("groups", null, "Editor")),
+        SsoIdpConfig.NAMEID_FORMAT_X509_SUBJECT_NAME);
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "cn = Alice Adams , ou=People, dc=example, dc=com";
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_X509_SUBJECT_NAME;
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals("alice", result.userName());
+    assertEquals(spec.nameId, result.subject(), "raw DN stays the SLO subject");
+    assertEquals("CN=Alice Adams,OU=People,DC=example,DC=com", result.linkSubject());
+  }
+
+  @Test
+  void linkedWindowsNameIdResolvesByCanonicalDomainCase() throws Exception {
+    // #9952: the Windows domain canonicalizes to upper case for the link key.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    links.link(PROVIDER, "SAML", "EXAMPLE\\alice", "alice");
+    configureNameIdFormat(
+        false,
+        List.of(new ClaimRoleMapping("groups", null, "Editor")),
+        SsoIdpConfig.NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME);
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "example\\alice";
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME;
+
+    PSSsoSamlLoginResult result = complete(sign(spec));
+
+    assertEquals("alice", result.userName());
+    assertEquals("example\\alice", result.subject(), "raw NameID stays the SLO subject");
+    assertEquals("EXAMPLE\\alice", result.linkSubject(), "canonical form is the link key");
+  }
+
+  @Test
+  void kerberosLinkingHandshakeRecordsCanonicalLinkSubject() throws Exception {
+    // #9952: a kerberos principal with an instance is not a usable CMS user name, so
+    // first sign-in goes through the profile-linking handshake; the recorded link uses
+    // the canonical form (realm upper-cased), never the raw asserted casing.
+    SsoAccountLinkService links =
+        new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));
+    service.setAccountLinkService(links);
+    configureNameIdFormat(
+        false,
+        List.of(new ClaimRoleMapping("groups", null, "Editor")),
+        SsoIdpConfig.NAMEID_FORMAT_KERBEROS);
+    directory.existingRoles.put("alice", new ArrayList<>(List.of("Viewer")));
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "alice/admin@example.com";
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_KERBEROS;
+    PSSsoSamlLoginState linkingPending =
+        new PSSsoSamlLoginState(
+            PROVIDER, REQUEST_ID, RELAY_STATE, "/cm/app/", "en-us", NOW.toEpochMilli(), "alice");
+
+    PSSsoSamlLoginResult result =
+        service.completeLogin(PROVIDER, sign(spec).base64, linkingPending, BASE_URL);
+
+    assertEquals("alice", result.userName());
+    assertEquals("alice/admin@example.com", result.subject());
+    assertEquals("alice/admin@EXAMPLE.COM", result.linkSubject());
+    assertEquals(
+        "alice", links.resolveLinkedUserName(PROVIDER, "alice/admin@EXAMPLE.COM").orElseThrow());
+    assertTrue(links.resolveLinkedUserName(PROVIDER, "alice/admin@example.com").isEmpty());
+  }
+
+  @Test
+  void malformedExtendedNameIdsAreRejectedWithoutProvisioning() throws Exception {
+    // #9952: malformed values for the configured extended format fail closed with
+    // INVALID_NAME_ID before any JIT provisioning, for all three formats.
+    String[][] cases = {
+      {SsoIdpConfig.NAMEID_FORMAT_KERBEROS, "alice-no-realm"},
+      {SsoIdpConfig.NAMEID_FORMAT_KERBEROS, "alice@"},
+      {SsoIdpConfig.NAMEID_FORMAT_X509_SUBJECT_NAME, "not-a-dn"},
+      {SsoIdpConfig.NAMEID_FORMAT_X509_SUBJECT_NAME, "CN="},
+      {SsoIdpConfig.NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME, "EXAMPLEalice"},
+      {SsoIdpConfig.NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME, "EXAMPLE\\"},
+    };
+    for (String[] testCase : cases) {
+      configureNameIdFormat(
+          true,
+          List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")),
+          testCase[0]);
+      ResponseSpec spec = validSpec(REQUEST_ID);
+      spec.nameId = testCase[1];
+      spec.nameIdFormat = testCase[0];
+      assertEquals(
+          ErrorCode.INVALID_NAME_ID,
+          rejection(sign(spec)),
+          testCase[0] + " value: " + testCase[1]);
+    }
+    assertEquals(0, directory.setRolesCalls, "malformed NameIDs must never provision a user");
+  }
+
+  @Test
+  void unlinkedWindowsNameIdIsRejectedWithoutJitProvisioning() throws Exception {
+    // #9952: a canonical DOMAIN/user value is a link key, not a CMS user name; without a
+    // link (or stable attribute) sign-in fails closed and nothing is JIT-provisioned.
+    configureNameIdFormat(
+        true,
+        List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")),
+        SsoIdpConfig.NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME);
+    ResponseSpec spec = validSpec(REQUEST_ID);
+    spec.nameId = "example\\alice";
+    spec.nameIdFormat = SsoIdpConfig.NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME;
+
+    assertEquals(ErrorCode.INVALID_NAME_ID, rejection(sign(spec)));
+    assertEquals(0, directory.setRolesCalls);
+    assertTrue(directory.rolesForUser("EXAMPLE\\alice").isEmpty());
   }
 
   @Test

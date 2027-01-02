@@ -83,11 +83,23 @@ const NAMEID_FORMAT_UNSPECIFIED =
   "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
 const NAMEID_FORMAT_TRANSIENT =
   "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
+/**
+ * Extended NameID formats (#9952): kerberos / X509SubjectName /
+ * WindowsDomainQualifiedName. The server canonicalizes their values before account-link
+ * matching and rejects malformed ones at sign-in; unlike transient they need no Stable
+ * Attribute gate.
+ */
+const EXTENDED_NAMEID_FORMATS: string[] = [
+  "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos",
+  "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName",
+  "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName",
+];
 const NAMEID_FORMAT_OPTIONS: string[] = [
   "",
   "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
   NAMEID_FORMAT_TRANSIENT,
   "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+  ...EXTENDED_NAMEID_FORMATS,
 ];
 
 /** Mirror of the server URL rule: https, or http only to a loopback host (mock IdPs). */
@@ -3075,6 +3087,13 @@ export const SsoIdpSection: React.FC = () => {
                 !cleanOptional(form.stableAttribute)) && (
                 <p data-testid="sso-idp-transient-stable-help">
                   {message(ADMIN_MSG.SSO_FORM_TRANSIENT_STABLE_HELP)}
+                </p>
+              )}
+              {EXTENDED_NAMEID_FORMATS.includes(
+                cleanOptional(form.nameIdFormat) ?? "",
+              ) && (
+                <p data-testid="sso-idp-extended-nameid-help">
+                  {message(ADMIN_MSG.SSO_FORM_EXTENDED_NAMEID_HELP)}
                 </p>
               )}
               <label>

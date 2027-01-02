@@ -1125,7 +1125,8 @@ sign-in request and its verification. **NameID Format** emits the chosen standar
 nameid-format URN as the `NameIDPolicy` `Format` in the AuthnRequest and as the SP metadata
 `NameIDFormat` (blank keeps the historical `unspecified` format). Supported values are
 `unspecified`, `persistent`, and `emailAddress` — the stable formats the assertion parser
-can consume — plus `transient`, which is accepted only together with a configured
+can consume — plus the extended enterprise formats `kerberos`, `X509SubjectName`, and
+`WindowsDomainQualifiedName` (see below) and `transient`, which is accepted only together with a configured
 **Stable Attribute** (see below): transient identifiers are ephemeral per login, so without
 stable-attribute account selection they could not identify a returning user (a save without
 one is rejected, and **Test** flags a stored provider that combines `transient` with no
@@ -1138,9 +1139,24 @@ opaque subject through account linking and validates the resulting CMS user name
 separately, so a linked opaque subject signs in as its linked CMS account (link it first
 from **Profile → Security → Linked identity providers**), while an unlinked opaque subject
 is rejected at sign-in and is never just-in-time provisioned as a CMS account under the
-opaque value. The other standard formats (`encrypted`, `kerberos`, `X509SubjectName`,
-`WindowsDomainQualifiedName`) are likewise rejected on save until subject handling for
-them exists.
+opaque value. The extended formats (`kerberos`, `X509SubjectName`,
+`WindowsDomainQualifiedName`) canonicalize the asserted NameID before account-link
+resolution, so the same principal asserted with different casing or spacing resolves one
+stable account-link key; malformed values are rejected at sign-in with no CMS session and
+no just-in-time provisioning. The canonical forms are: `kerberos` — `name[/instance@REALM]`
+with the realm upper-cased (the principal keeps its asserted case); `X509SubjectName` — an
+RFC 2253 distinguished name with attribute types upper-cased (well-known OIDs mapped to
+short names such as `CN`/`OU`/`DC`), separator spacing normalized, and multi-valued RDN
+components sorted; and `WindowsDomainQualifiedName` — `DOMAIN\user` with the domain
+upper-cased (the user part keeps its asserted case and must not contain characters Windows
+forbids in account names). Like opaque `persistent` subjects, canonical extended values
+that are not usable CMS user names — a DN, a `DOMAIN\user` value, or a Kerberos principal
+with an instance — sign in only through an existing account link (link first from
+**Profile → Security → Linked identity providers**) or a configured **Stable Attribute**;
+an unlinked canonical value is rejected rather than provisioned as a CMS account name. A
+plain Kerberos `user@REALM` value (no instance) is a usable user name and can sign in or
+provision directly. Only `encrypted` remains rejected on save, until `EncryptedID`
+decryption exists.
 **Stable-attribute account selection.** A SAML provider may configure a **Stable Attribute**
 (`stableAttribute`) naming a stable authenticated attribute asserted by the IdP (for example
 `uid`, `employeeNumber`, or `sAMAccountName`) — in the Admin form under **NameID Format**,

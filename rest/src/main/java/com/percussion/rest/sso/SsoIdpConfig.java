@@ -107,16 +107,18 @@ public class SsoIdpConfig {
 
   /**
    * SAML NameID format: Kerberos principal name (#9317) — a SAML 2.0 URN, not SAML 1.1.
-   * Retained with its correct URN, but not accepted on save until the parser can consume
-   * {@code name/instance@REALM} values (#9354 round 2).
+   * Accepted on save since #9952: sign-in canonicalizes {@code name[/instance@REALM]} values
+   * (realm upper-cased) before account-link resolution and rejects malformed principals
+   * fail-closed.
    */
   public static final String NAMEID_FORMAT_KERBEROS =
       "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos";
 
   /**
    * SAML NameID format: X.509 subject name (#9317). Standard casing is {@code X509SubjectName}
-   * (capital X) in the SAML 1.1 URN (SAML 2.0 Core §8.3.3). Retained with its correct URN, but
-   * not accepted on save until the parser can consume DN values (#9354 round 2).
+   * (capital X) in the SAML 1.1 URN (SAML 2.0 Core §8.3.3). Accepted on save since #9952:
+   * sign-in canonicalizes RFC 2253 DN values (types upper-cased, separator spacing
+   * normalized) before account-link resolution and rejects malformed DNs fail-closed.
    */
   public static final String NAMEID_FORMAT_X509_SUBJECT_NAME =
       "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName";
@@ -124,8 +126,9 @@ public class SsoIdpConfig {
   /**
    * SAML NameID format: Windows domain qualified name (#9317). Standard casing is {@code
    * WindowsDomainQualifiedName} (capital W) in the SAML 1.1 URN (SAML 2.0 Core §8.3.4).
-   * Retained with its correct URN, but not accepted on save until the parser can consume
-   * {@code DOMAIN&#92;user} values (#9354 round 2).
+   * Accepted on save since #9952: sign-in canonicalizes {@code DOMAIN&#92;user} values
+   * (domain upper-cased) before account-link resolution and rejects malformed values
+   * fail-closed.
    */
   public static final String NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME =
       "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName";
@@ -997,10 +1000,14 @@ public class SsoIdpConfig {
               + " which is accepted only when stableAttribute is configured (#9416): transient"
               + " identifiers are ephemeral per login, so account selection must use the stable"
               + " authenticated attribute (resolved before NameID mapping, #9422) instead of"
-              + " the NameID as the CMS username/account-link key. Other standard formats"
-              + " (encrypted, kerberos, X509SubjectName, WindowsDomainQualifiedName) are"
-              + " rejected until subject handling for them exists. Blank uses unspecified, the"
-              + " historical default (#9317).")
+              + " the NameID as the CMS username/account-link key. The extended formats"
+              + " (kerberos, X509SubjectName, WindowsDomainQualifiedName, #9952) are also"
+              + " accepted: sign-in canonicalizes their values (kerberos realm and Windows"
+              + " domain upper-cased, X.509 DNs normalized per RFC 2253) before account-link"
+              + " resolution and rejects malformed values fail-closed; canonical values that"
+              + " are not usable CMS user names resolve only through an account link or a"
+              + " configured stableAttribute. Encrypted remains rejected until EncryptedID"
+              + " decryption exists. Blank uses unspecified, the historical default (#9317).")
   public String getNameIdFormat() {
     return nameIdFormat;
   }

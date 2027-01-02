@@ -2220,6 +2220,56 @@ describe("SsoIdpSection", () => {
     expect(payload.stableAttribute).toBe("uid");
   });
 
+  it("offers extended NameID formats without a Stable Attribute gate and submits the selection (#9952)", async () => {
+    const EXTENDED = [
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName",
+    ];
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+    fireEvent.change(screen.getByTestId("sso-idp-type"), {
+      target: { value: "SAML" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "adfs-kerberos" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-entity-id"), {
+      target: { value: "https://idp.example.com/saml" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-sso-url"), {
+      target: { value: "https://idp.example.com/saml/sso" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-idp-cert"), {
+      target: { value: "MIICertIdp" },
+    });
+
+    // All three extended formats are offered enabled (no Stable Attribute in the form)
+    // and the canonicalization help appears only while one is selected.
+    const formatSelect = screen.getByTestId(
+      "sso-idp-nameid-format",
+    ) as HTMLSelectElement;
+    for (const urn of EXTENDED) {
+      const option = formatSelect.querySelector(
+        `option[value="${urn}"]`,
+      ) as HTMLOptionElement;
+      expect(option).not.toBeNull();
+      expect(option.disabled).toBe(false);
+    }
+    expect(screen.queryByTestId("sso-idp-extended-nameid-help")).toBeNull();
+
+    fireEvent.change(formatSelect, { target: { value: EXTENDED[0] } });
+    expect(screen.getByTestId("sso-idp-extended-nameid-help")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.nameIdFormat).toBe(EXTENDED[0]);
+    // No Stable Attribute was entered: the payload carries the blank (server treats it
+    // as unset), proving the extended format needed no stable-attribute gate.
+    expect(payload.stableAttribute).toBe("");
+  });
+
   it("prefills transient NameID with its Stable Attribute on edit and blocks clearing the attribute alone (#9416)", async () => {
     const TRANSIENT = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([

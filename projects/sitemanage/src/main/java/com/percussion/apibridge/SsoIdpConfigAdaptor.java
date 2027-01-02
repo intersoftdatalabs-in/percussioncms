@@ -208,10 +208,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * {@code /}): the parser preserves the bounded opaque subject through account-link
    * resolution and validates only the effective CMS user name (#9354 round 4), so a linked
    * opaque subject signs in as its linked user and an unlinked opaque subject is rejected
-   * cleanly instead of being JIT-provisioned under the opaque value. The remaining
-   * formats ({@code WindowsDomainQualifiedName}, {@code X509SubjectName}, {@code kerberos})
-   * stay excluded until their format-specific subject semantics (canonicalization and
-   * escaping) are defined.
+   * cleanly instead of being JIT-provisioned under the opaque value. The extended formats
+   * ({@code WindowsDomainQualifiedName}, {@code X509SubjectName}, {@code kerberos}) became
+   * consumable in #9952: {@link SsoSamlNameIdCanonicalizer} defines their canonicalization
+   * (realm/domain upper-casing, RFC 2253 DN normalization) and rejects malformed values
+   * fail-closed at sign-in, so the canonical form is a stable account-link key. Canonical
+   * extended values that are not usable CMS user names (a DN, {@code DOMAIN&#92;user}, a
+   * kerberos principal with an instance) resolve only through an account link or a
+   * configured stable attribute — exactly the opaque-persistent posture above.
    * {@code transient} parses, but its identifiers are ephemeral per login (Core §8.3.4), so it
    * is accepted only when a usable {@code stableAttribute} is configured (#9416, after #9422):
    * sign-in then resolves the stable authenticated attribute before any NameID/account-link
@@ -219,16 +223,20 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * becomes a CMS user name or link key. Without a stable attribute an honoring IdP would
    * break returning users ({@code PROVISIONING_DENIED} with JIT disabled, a fresh JIT account
    * per login with JIT enabled), so save and {@code testConfig} reject/flag it (#9354 round
-   * 3). The {@code SsoIdpConfig.NAMEID_FORMAT_*} constants for those formats keep their
-   * correct standard URNs (encrypted/kerberos/transient are SAML 2.0; X509/Windows keep their
-   * SAML 1.1 URNs with X/W casing, Core §8.3.3/§8.3.4) for when that handling lands. The admin
-   * UI offers exactly this consumable set, with transient gated on the stable attribute.
+   * 3). The {@code SsoIdpConfig.NAMEID_FORMAT_*} constants keep their correct standard URNs
+   * (encrypted/kerberos/transient are SAML 2.0; X509/Windows keep their SAML 1.1 URNs with
+   * X/W casing, Core §8.3.3/§8.3.4); only {@code encrypted} remains excluded, until
+   * {@code EncryptedID} decryption exists. The admin UI offers exactly this consumable set,
+   * with transient gated on the stable attribute.
    */
   private static final Set<String> NAMEID_FORMATS =
       Set.of(
           SsoIdpConfig.NAMEID_FORMAT_UNSPECIFIED,
           SsoIdpConfig.NAMEID_FORMAT_PERSISTENT,
-          SsoIdpConfig.NAMEID_FORMAT_EMAIL);
+          SsoIdpConfig.NAMEID_FORMAT_EMAIL,
+          SsoIdpConfig.NAMEID_FORMAT_KERBEROS,
+          SsoIdpConfig.NAMEID_FORMAT_X509_SUBJECT_NAME,
+          SsoIdpConfig.NAMEID_FORMAT_WINDOWS_DOMAIN_QUALIFIED_NAME);
 
   /**
    * SAML attribute names commonly carrying the user's email address (#9422). Email attributes
@@ -1729,7 +1737,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     result.setType(stored.type());
     result.setEffectiveStableAttribute(stableAttribute);
     List<String> messages = new ArrayList<>();
-    applySamlAccountSelection(result, stableAttribute, nameId, attributes, messages);
+    applySamlAccountSelection(
+        result, stableAttribute, nameId, stored.nameIdFormat(), attributes, messages);
     appendSamlPreviewWarnings(stored, stableAttribute, messages);
     result.setResolvedEmail(SsoSamlClaimResolution.resolveEmail(attributes));
     result.setResolvedDisplayName(SsoSamlClaimResolution.resolveDisplayName(attributes));
@@ -1747,15 +1756,34 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
   }
 
-  /** Applies SAML account selection (stable attribute or NameID) to the preview result. */
+  /**
+   * Applies SAML account selection (stable attribute or NameID) to the preview result. For
+   * the extended formats (#9952) the sample NameID is canonicalized exactly as sign-in does
+   * ({@link SsoSamlNameIdCanonicalizer}) so the preview shows the account-link key sign-in
+   * would use; a malformed sample NameID previews as a sign-in rejection, not a silent
+   * pass-through.
+   */
   private static void applySamlAccountSelection(
       SsoClaimMappingPreviewResult result,
       String stableAttribute,
       String nameId,
+      String nameIdFormat,
       Map<String, List<String>> attributes,
       List<String> messages) {
+    String selectorNameId = nameId;
+    if (nameId != null && SsoSamlNameIdCanonicalizer.isExtendedFormat(nameIdFormat)) {
+      try {
+        selectorNameId = SsoSamlNameIdCanonicalizer.canonicalize(nameIdFormat, nameId);
+      } catch (IllegalArgumentException e) {
+        messages.add(
+            "The sample SAML NameID is not valid for the configured NameID format"
+                + " (kerberos, X509SubjectName, or WindowsDomainQualifiedName); sign-in"
+                + " would reject it.");
+        return;
+      }
+    }
     SsoSamlClaimResolution.AccountSelection selection =
-        SsoSamlClaimResolution.resolveAccountSelector(stableAttribute, nameId, attributes);
+        SsoSamlClaimResolution.resolveAccountSelector(stableAttribute, selectorNameId, attributes);
     if (selection.problem() != null) {
       messages.add(samlSelectionProblemMessage(selection.problem()));
       return;
@@ -3727,12 +3755,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             "SAML nameIdFormat transient requires a stableAttribute that is not an email"
                 + " attribute: transient NameIDs are ephemeral per login and cannot identify"
                 + " a returning CMS user (the NameID is used as the username/account-link"
-                + " key); configure stableAttribute, or use unspecified, persistent, or"
-                + " emailAddress");
+                + " key); configure stableAttribute, or use unspecified, persistent,"
+                + " emailAddress, kerberos, X509SubjectName, or WindowsDomainQualifiedName");
       } else {
         problems.add(
             "SAML nameIdFormat is not a supported format the assertion parser can consume"
-                + " (unspecified, persistent, transient with stableAttribute, emailAddress)");
+                + " (unspecified, persistent, transient with stableAttribute, emailAddress,"
+                + " kerberos, X509SubjectName, WindowsDomainQualifiedName)");
       }
     }
     // A stored metadata refresh interval outside 0-720 (#9364) — a legacy/hand-edited registry
@@ -4093,9 +4122,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   /**
    * Normalizes the requested SAML NameID format on save (#9317): blank means {@code null}
    * (the historical unspecified default at runtime); otherwise the trimmed value must be one
-   * of the consumable {@link #NAMEID_FORMATS} or the save is a 400. Standard-but-unconsumable
-   * formats (encrypted, kerberos, X509SubjectName, WindowsDomainQualifiedName) are rejected
-   * here rather than saved into a guaranteed-failing sign-in configuration. {@code transient}
+   * of the consumable {@link #NAMEID_FORMATS} or the save is a 400. The one remaining
+   * standard-but-unconsumable format ({@code encrypted}) is rejected here rather than saved
+   * into a guaranteed-failing sign-in configuration; the extended formats (kerberos,
+   * X509SubjectName, WindowsDomainQualifiedName) are accepted since #9952. {@code transient}
    * (#9354 round 3, re-enabled by #9416) is accepted only when the effective post-save {@code
    * stableAttribute} is usable: its ephemeral per-login identifiers cannot identify a
    * returning user because sign-in otherwise uses the NameID itself as the CMS username/link
@@ -4117,15 +4147,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
                 + " ephemeral per login and cannot identify a returning CMS user (the NameID"
                 + " is used as the username/account-link key); configure stableAttribute so"
                 + " account selection uses the stable authenticated attribute, or use"
-                + " unspecified, persistent, or emailAddress");
+                + " unspecified, persistent, emailAddress, kerberos, X509SubjectName, or"
+                + " WindowsDomainQualifiedName");
       }
       return cleaned;
     }
     if (!NAMEID_FORMATS.contains(cleaned)) {
       throw new IllegalArgumentException(
           "nameIdFormat must be one of the supported SAML nameid-format URNs (unspecified,"
-              + " persistent, transient with stableAttribute, emailAddress; blank uses"
-              + " unspecified)");
+              + " persistent, transient with stableAttribute, emailAddress, kerberos,"
+              + " X509SubjectName, WindowsDomainQualifiedName; blank uses unspecified)");
     }
     return cleaned;
   }

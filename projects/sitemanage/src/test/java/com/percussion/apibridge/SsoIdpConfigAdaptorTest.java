@@ -1041,14 +1041,19 @@ class SsoIdpConfigAdaptorTest {
 
   @Test
   void samlNameIdFormatAllowlistAcceptsOnlyConsumableFormats() {
-    // Consumable standard URNs pinned literally (#9354): the stable formats the assertion
-    // parser can consume, matching the admin UI options. Persistent values may be opaque
-    // (unlinked opaque subjects are rejected at sign-in; linked ones resolve through
-    // account linking — see SsoSamlLoginServiceTest round-4 tests).
+    // Consumable standard URNs pinned literally (#9354; extended formats added by #9952):
+    // the formats the assertion parser can consume, matching the admin UI options.
+    // Persistent values may be opaque (unlinked opaque subjects are rejected at sign-in;
+    // linked ones resolve through account linking — see SsoSamlLoginServiceTest round-4
+    // tests), and the extended formats canonicalize to account-link keys at sign-in
+    // (SsoSamlNameIdCanonicalizerTest).
     String[] consumable = {
       "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified",
       "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
       "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName",
+      "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName",
     };
     for (int i = 0; i < consumable.length; i++) {
       SsoIdpConfig body = samlBody();
@@ -1101,20 +1106,17 @@ class SsoIdpConfigAdaptorTest {
     assertNull(
         adaptor.getConfig("badfmt-transient-email"), "rejected saves must not persist");
 
-    // Standard-but-unconsumable formats must be rejected on save (#9354 round 2): a
-    // conforming IdP response for encrypted carries EncryptedID (only EncryptedAssertion
-    // decryption exists), and kerberos (name/instance@REALM), X509SubjectName (DN values),
-    // and WindowsDomainQualifiedName (DOMAIN-backslash-user) remain excluded until their
-    // format-specific subject semantics are defined (round 4: bounded opaque subjects now
-    // survive to account-link resolution generally, so exclusion is deliberate scope, not
-    // a parser USER_NAME limitation). Their URNs stay pinned here
-    // so the constants in SsoIdpConfig keep the correct standard spellings: encrypted/
-    // kerberos/transient are SAML 2.0 formats, X509/Windows keep SAML 1.1 URNs with X/W casing.
+    // The one remaining standard-but-unconsumable format must still be rejected on save
+    // (#9354 round 2): a conforming IdP response for encrypted carries EncryptedID (only
+    // EncryptedAssertion decryption exists). Kerberos (name/instance@REALM),
+    // X509SubjectName (DN values), and WindowsDomainQualifiedName (DOMAIN-backslash-user)
+    // became consumable in #9952 (asserted in the consumable list above) once their
+    // format-specific subject semantics were defined by
+    // SsoSamlNameIdCanonicalizer; their correct standard URN spellings stay pinned there:
+    // encrypted/kerberos/transient are SAML 2.0 formats, X509/Windows keep SAML 1.1 URNs
+    // with X/W casing.
     String[] unsupportedStandard = {
       "urn:oasis:names:tc:SAML:2.0:nameid-format:encrypted",
-      "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos",
-      "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName",
-      "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName",
     };
     for (String bad : unsupportedStandard) {
       SsoIdpConfig body = samlBody();
@@ -1163,6 +1165,27 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(Boolean.FALSE, result.getValid());
     assertTrue(
         result.getMessages().stream().anyMatch(m -> m.contains("nameIdFormat")),
+        String.valueOf(result.getMessages()));
+  }
+
+  @Test
+  void testConfigAcceptsStoredExtendedNameIdFormats() throws Exception {
+    // #9952: a stored kerberos-format provider is consumable (canonicalization in
+    // SsoSamlLoginService), so testConfig reports complete instead of flagging the format.
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"legacy-kerberos\":{\"type\":\"SAML\",\"enabled\":true,"
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"nameIdFormat\":\"urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos\"}}}",
+        StandardCharsets.UTF_8);
+
+    SsoIdpConfigTestResult result = adaptor.testConfig("legacy-kerberos");
+    assertEquals(Boolean.TRUE, result.getValid(), String.valueOf(result.getMessages()));
+    assertTrue(
+        result.getMessages().stream().noneMatch(m -> m.contains("nameIdFormat")),
         String.valueOf(result.getMessages()));
   }
 
@@ -3685,6 +3708,36 @@ class SsoIdpConfigAdaptorTest {
     assertTrue(
         unavailable.getMessages().stream().anyMatch(m -> m.contains("role directory is unavailable")),
         unavailable.getMessages().toString());
+  }
+
+  @Test
+  void previewSamlCanonicalizesExtendedNameIdAndFlagsMalformedSample() {
+    // #9952: the dry-run preview uses the same canonicalization as sign-in, so the
+    // resolved user name is the account-link key sign-in would compute.
+    SsoIdpConfig body = samlBody();
+    body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_KERBEROS);
+    body.setClaimRoleMappings(List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    adaptor.saveConfig("adfs", body);
+
+    SsoClaimMappingPreviewResult valid =
+        previewAdaptor()
+            .previewClaimMapping(
+                "adfs",
+                samlPreviewRequest(
+                    java.util.Map.of("groups", List.of("cms-editors")), "jdoe@Example.Com"));
+    assertEquals("jdoe@EXAMPLE.COM", valid.getResolvedUserName());
+    assertEquals("nameId", valid.getUserNameSource());
+
+    SsoClaimMappingPreviewResult malformed =
+        previewAdaptor()
+            .previewClaimMapping(
+                "adfs",
+                samlPreviewRequest(
+                    java.util.Map.of("groups", List.of("cms-editors")), "jdoe-no-realm"));
+    assertNull(malformed.getResolvedUserName());
+    assertTrue(
+        malformed.getMessages().stream().anyMatch(m -> m.contains("not valid for the configured")),
+        malformed.getMessages().toString());
   }
 
   @Test

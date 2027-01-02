@@ -822,6 +822,8 @@ export const ADMIN_MSG = {
   SSO_FORM_STABLE_ATTRIBUTE: "perc.ui.admin.sso@Stable Attribute (optional)",
   SSO_FORM_TRANSIENT_STABLE_HELP:
     "perc.ui.admin.sso@Transient NameID requires a Stable Attribute; account selection then uses the stable attribute instead of the ephemeral NameID.",
+  SSO_FORM_EXTENDED_NAMEID_HELP:
+    "perc.ui.admin.sso@Extended NameID formats are canonicalized for account linking; malformed NameIDs are rejected at sign-in.",
   SSO_ERR_TRANSIENT_STABLE_REQUIRED:
     "perc.ui.admin.sso@The transient NameID format requires a Stable Attribute.",
   SSO_FORM_FORCE_AUTHN: "perc.ui.admin.sso@Force authentication at the IdP (ForceAuthn)",
