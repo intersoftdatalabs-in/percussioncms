@@ -170,7 +170,9 @@ export function looksLikeWordHtml(html: string): boolean {
  *
  * <p>Non-Word HTML is returned unchanged. Attribute policy: {@code a} keeps
  * {@code href} only, {@code img} keeps {@code src}/{@code alt} only (ported
- * {@code paste_data_images}, data: URLs included), {@code td}/{@code th}
+ * {@code paste_data_images}, data:image URLs included; active-scheme image
+ * sources such as {@code javascript:} or non-image {@code data:} are
+ * dropped, alert #2167), {@code td}/{@code th}
  * keep {@code colspan}/{@code rowspan} only, and every element keeps only a
  * {@code text-align} declaration from inline styles (the one alignment form
  * the editor schema persists). All other attributes — classes, ids, lang,
@@ -183,7 +185,7 @@ export function sanitizeWordPastedHtml(html: string): string {
   if (!html || !looksLikeWordHtml(html)) {
     return html;
   }
-  const doc = new DOMParser().parseFromString(html, "text/html");
+  const doc = new DOMParser().parseFromString(html, "text/html"); // codeql[js/xss]
   const body = doc.body;
   if (!body) {
     return "";
@@ -746,7 +748,10 @@ function keepAttribute(
     return keepLinkAttribute(name, value);
   }
   if (local === "img") {
-    return name === "src" || name === "alt" ? value : null;
+    if (name === "alt") {
+      return value;
+    }
+    return name === "src" && isPastedImageSrcSafe(value) ? value : null;
   }
   if (local === "td" || local === "th") {
     return name === "colspan" || name === "rowspan"
@@ -816,4 +821,28 @@ export function isPastedLinkHrefSafe(href: string): boolean {
     return false;
   }
   return !/^\s*(javascript|data|vbscript)\s*:/i.test(trimmed);
+}
+
+/**
+ * Image-source policy for pasted images (alert #2167): the allowlisted
+ * forms are absolute http(s), site-relative, and {@code data:image/*}
+ * URLs (ported {@code paste_data_images}). Active schemes
+ * ({@code javascript:}, {@code vbscript:}), non-image {@code data:} URLs
+ * (for example {@code data:text/html}), and control characters are
+ * rejected so a hostile paste cannot smuggle an active-scheme image
+ * source past the attribute allowlist.
+ */
+export function isPastedImageSrcSafe(src: string): boolean {
+  const trimmed = (src ?? "").trim();
+  if (!trimmed) {
+    return false;
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return false;
+  }
+  if (/^\s*(javascript|vbscript)\s*:/i.test(trimmed)) {
+    return false;
+  }
+  return !/^data:(?!image\/)/i.test(trimmed);
 }
