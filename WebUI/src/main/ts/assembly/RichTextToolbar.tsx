@@ -681,12 +681,17 @@ export function RichTextToolbar({
     };
     // Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z / Ctrl/Cmd+Y while focused in the
     // region (#9915): toolbar commands bypass native undo, so the stack
-    // owns these chords here. The link-address input keeps native undo
-    // because it never routes through this listener.
+    // owns these chords here. Always preventDefault a recognized chord
+    // in the region — even on an exhausted stack, where no step applies
+    // — so the browser's native undo can never run inside the editor,
+    // mix native history with the custom stack, or bypass the epoch
+    // reset on target replacement. The link-address input keeps native
+    // undo because it never routes through this listener.
     const onRegionKeyDown = (event: KeyboardEvent): void => {
       const action = richTextHistoryShortcutAction(event);
-      if (action != null && applyHistoryStepRef.current(action)) {
+      if (action != null) {
         event.preventDefault();
+        applyHistoryStepRef.current(action);
       }
     };
     const doc = target.ownerDocument;

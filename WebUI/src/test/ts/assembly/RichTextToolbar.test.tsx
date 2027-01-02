@@ -876,6 +876,61 @@ describe("RichTextToolbar", () => {
     expect(target.innerHTML).toBe("<p>About the site</p>");
   });
 
+  it("always preventDefault undo/redo chords in the region, even on an exhausted stack (#9915)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const dispatch = (el: Element, init: KeyboardEventInit): boolean => {
+      const event = new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    // Exhausted undo AND redo stacks: every recognized chord is
+    // swallowed in the region so native undo never fires, with no
+    // content change and no applied report.
+    expect(dispatch(target, { key: "z", ctrlKey: true })).toBe(true);
+    expect(dispatch(target, { key: "Z", metaKey: true, shiftKey: true })).toBe(true);
+    expect(dispatch(target, { key: "y", ctrlKey: true })).toBe(true);
+    expect(dispatch(target, { key: "Y", metaKey: true })).toBe(true);
+    expect(target.innerHTML).toBe("<p>About the site</p>");
+    expect(onApplied).not.toHaveBeenCalled();
+    // Unrecognized chords and plain typing are not swallowed.
+    expect(dispatch(target, { key: "z" })).toBe(false);
+    expect(dispatch(target, { key: "a", ctrlKey: true })).toBe(false);
+    // Scope is the region only: the link-address input keeps native undo.
+    expect(
+      dispatch(screen.getByTestId("assembly-rich-link-url"), {
+        key: "z",
+        ctrlKey: true,
+      }),
+    ).toBe(false);
+
+    // Successful steps are unchanged — and still prevented.
+    fireEvent.click(screen.getByTestId("assembly-rich-bold"));
+    expect(target.innerHTML).toContain("<strong>");
+    expect(dispatch(target, { key: "z", ctrlKey: true })).toBe(true);
+    expect(target.innerHTML).toBe("<p>About the site</p>");
+    expect(dispatch(target, { key: "y", ctrlKey: true })).toBe(true);
+    expect(target.innerHTML).toContain("<strong>");
+    // Back at the top of the stack, redo is exhausted again: prevented,
+    // no content change.
+    expect(
+      dispatch(target, { key: "Z", ctrlKey: true, shiftKey: true }),
+    ).toBe(true);
+    expect(target.innerHTML).toContain("<strong>");
+  });
+
   it("typing in the region records one coalesced undo step (#9915)", () => {
     const target = makeTarget("<p>About</p>");
     render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
