@@ -6,7 +6,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 20 analyzed
+- Files: 22 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -25,4 +25,4 @@ _No issues._
 
 ### Codex review
 
-No actionable defects were identified in the diff against the supplied merge base. All 24 focused frontend tests passed; backend builds and live-CMS tests were not run.
+No actionable defects were identified against the supplied merge base. All 117 profile tests and 7 auth API tests passed; backend builds and live-CMS tests were not run.
