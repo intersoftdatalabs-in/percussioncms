@@ -893,3 +893,37 @@ query-filters:
         sink line documents the residual. Tests: tiptapWordPaste.test.ts
         (script/on*/iframe/svg stripped; entity/tab-obfuscated hrefs and
         active-scheme img srcs dropped; data:image kept).
+  # --- CodeQL #2165/#2166 PSThemeService copyDirectory residuals ---
+  # Runtime (already on main): create() validates both names with
+  # PSPathInjectionGuard.requireSafeFileName before any File construction
+  # and resolves folders via getThemeFolder/safeThemeFolder
+  # (requireSafeFileName + requireUnderBase canonical containment when the
+  # themes root exists); createFromDefault() reaches the sink only via
+  # getNewThemeFolder -> safeThemeFolder with the same segment check.
+  # Short same-line // codeql[java/path-injection] already sits on both
+  # FileUtils.copyDirectory sink lines; sinks left unedited per
+  # do-not-re-edit-sinks. Dedicated entry + glob (SitesAdaptor #1984
+  # pattern) on top of the bulk T043 exclude above, which lists this file.
+  # Model pack ReturnValue barriers for requireSafeFileName/requireUnderBase
+  # are on main (pack 0.0.17; GHA does not load local packs). Tests:
+  # PSThemeServiceSecurityTest (create/createFromDefault traversal pins).
+  - exclude:
+      id: java/path-injection
+      paths:
+        - "projects/sitemanage/src/main/java/com/percussion/theme/service/impl/PSThemeService.java"
+        - "**/impl/PSThemeService.java"
+      reason: >-
+        Alerts #2165/#2166 (security-audit tracking #9967): FileUtils.copyDirectory
+        sinks in create() (line 502) and createFromDefault() (line 554, after this PR's entry guard)
+        after PR #9895 line shifts; re-fingerprints of the T043
+        PSThemeService family (#1798-#1805, #1915/#1916, #1922/#1923,
+        #2163/#2164). Runtime requireSafeFileName on both theme names in
+        create() and transitively via safeThemeFolder/getNewThemeFolder in
+        createFromDefault(), plus requireUnderBase canonical containment
+        when the themes root exists; same-line
+        // codeql[java/path-injection] on both sinks. CodeQL does not model
+        the private safeThemeFolder barrier (GHA does not load local model
+        packs). This dedicated glob entry complements the bulk T043 exclude
+        above. Tests: PSThemeServiceSecurityTest. Do not re-edit the
+        annotated sinks to chase IDs; if re-fingerprinted, dismiss FP
+        referencing this entry and the suppressions.md row.

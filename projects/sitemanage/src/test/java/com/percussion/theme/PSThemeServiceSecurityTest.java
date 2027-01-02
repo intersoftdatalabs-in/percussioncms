@@ -163,6 +163,43 @@ public class PSThemeServiceSecurityTest {
         "create() must reject '/' in newTheme");
   }
 
+  /** create() must reject traversal in the existing (source) theme name (alert #2165). */
+  @Test
+  public void create_rejectsTraversalInExistingThemeName() {
+    PSThemeService svc = new PSThemeService();
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> svc.create("newtheme", "../evil"),
+        "create() must reject parent traversal in existingTheme");
+  }
+
+  /**
+   * createFromDefault() must reject traversal in the new theme name before the copyDirectory sink
+   * (alert #2166). Regression: the entry point previously relied on the transitive
+   * getNewThemeFolder -> safeThemeFolder -> requireSafeFileName check, which ran only after
+   * getOriginalThemeFolder resolved the default-theme root (NPE in a bare unit-test environment);
+   * createFromDefault now segment-checks at entry like create()/delete(), and these pins lock that
+   * contract (previously only create()/find()/delete() had traversal pins).
+   */
+  @Test
+  public void createFromDefault_rejectsTraversalInNewThemeName() {
+    PSThemeService svc = new PSThemeService();
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> svc.createFromDefault("../evil"),
+        "createFromDefault() must reject parent traversal in newTheme");
+  }
+
+  /** createFromDefault() must reject separators in the new theme name (alert #2166). */
+  @Test
+  public void createFromDefault_rejectsSlashInNewThemeName() {
+    PSThemeService svc = new PSThemeService();
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> svc.createFromDefault("a/b"),
+        "createFromDefault() must reject '/' in newTheme");
+  }
+
   /** Session segment sanitizer is the single source of truth for cache path + URL. */
   @Test
   public void safeSessionSegment_nullBlankAndSpecialChars() {
