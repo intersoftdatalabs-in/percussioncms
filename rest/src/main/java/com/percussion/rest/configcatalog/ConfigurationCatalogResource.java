@@ -97,7 +97,8 @@ public class ConfigurationCatalogResource {
               + " writable entries), visibility (ADMIN or DEVELOPER, case-insensitive), and"
               + " driftedOnly (true = only server.properties entries whose live in-memory value"
               + " differs from the value currently on disk, #9838; the entry's onDiskValue is"
-              + " masked like currentValue). Invalid boolean or visibility values are 400. Secret"
+              + " masked like currentValue), plus the #9908 facet filters secret/restartRequired"
+              + " (tri-state booleans) and type (exact data type, case-insensitive). Invalid boolean or visibility values are 400. Secret"
               + " current values are always masked (********). Admin or Designer role required;"
               + " non-Admin Designer callers only receive DEVELOPER-visibility entries regardless"
               + " of the visibility filter.",
@@ -113,8 +114,8 @@ public class ConfigurationCatalogResource {
         @ApiResponse(
             responseCode = "400",
             description =
-                "Invalid modifiedOnly/pendingRestart/readOnly/driftedOnly boolean or visibility"
-                    + " value"),
+                "Invalid modifiedOnly/pendingRestart/readOnly/driftedOnly/secret/restartRequired"
+                    + " boolean or visibility value"),
         @ApiResponse(responseCode = "403", description = "Admin or Designer role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
@@ -146,12 +147,32 @@ public class ConfigurationCatalogResource {
                   "true = only server.properties entries whose live in-memory value differs from"
                       + " the on-disk value (#9838); false/absent = all")
           @QueryParam("driftedOnly")
-          String driftedOnly) {
+          String driftedOnly,
+      @Parameter(
+              description =
+                  "Facet filter (#9908): true = only secret entries; false = only non-secret"
+                      + " entries; absent = all")
+          @QueryParam("secret")
+          String secret,
+      @Parameter(
+              description =
+                  "Facet filter (#9908): true = only restart-required entries; false = only"
+                      + " entries that do not require restart; absent = all")
+          @QueryParam("restartRequired")
+          String restartRequired,
+      @Parameter(
+              description =
+                  "Facet filter (#9908): exact data type (case-insensitive, e.g. boolean,"
+                      + " integer, long, enum, list, path, string); absent/blank = all")
+          @QueryParam("type")
+          String type) {
     try {
       Boolean modifiedOnlyFlag = parseOptionalBoolean(modifiedOnly, "modifiedOnly");
       Boolean pendingRestartFlag = parseOptionalBoolean(pendingRestart, "pendingRestart");
       Boolean readOnlyFlag = parseOptionalBoolean(readOnly, "readOnly");
       Boolean driftedOnlyFlag = parseOptionalBoolean(driftedOnly, "driftedOnly");
+      Boolean secretFlag = parseOptionalBoolean(secret, "secret");
+      Boolean restartRequiredFlag = parseOptionalBoolean(restartRequired, "restartRequired");
       List<ConfigurationCatalogEntry> entries =
           requireAdaptor()
               .listEntries(
@@ -161,7 +182,10 @@ public class ConfigurationCatalogResource {
                   modifiedOnlyFlag,
                   pendingRestartFlag,
                   readOnlyFlag,
-                  visibility);
+                  visibility,
+                  secretFlag,
+                  restartRequiredFlag,
+                  type);
       if (entries == null) {
         return List.of();
       }
@@ -226,6 +250,9 @@ public class ConfigurationCatalogResource {
       }
       if (facets.getSourceFiles() == null) {
         facets.setSourceFiles(List.of());
+      }
+      if (facets.getTypes() == null) {
+        facets.setTypes(List.of());
       }
       return facets;
     } catch (WebApplicationException e) {
@@ -445,6 +472,24 @@ public class ConfigurationCatalogResource {
                       + " the on-disk value (#9838); false/absent = all")
           @QueryParam("driftedOnly")
           String driftedOnly,
+      @Parameter(
+              description =
+                  "Facet filter (#9908): true = only secret entries; false = only non-secret"
+                      + " entries; absent = all")
+          @QueryParam("secret")
+          String secret,
+      @Parameter(
+              description =
+                  "Facet filter (#9908): true = only restart-required entries; false = only"
+                      + " entries that do not require restart; absent = all")
+          @QueryParam("restartRequired")
+          String restartRequired,
+      @Parameter(
+              description =
+                  "Facet filter (#9908): exact data type (case-insensitive, e.g. boolean,"
+                      + " integer, long, enum, list, path, string); absent/blank = all")
+          @QueryParam("type")
+          String type,
       @Parameter(description = "Export format: json (default), csv, or properties")
           @QueryParam("format")
           String format) {
@@ -453,6 +498,8 @@ public class ConfigurationCatalogResource {
       Boolean pendingRestartFlag = parseOptionalBoolean(pendingRestart, "pendingRestart");
       Boolean readOnlyFlag = parseOptionalBoolean(readOnly, "readOnly");
       Boolean driftedOnlyFlag = parseOptionalBoolean(driftedOnly, "driftedOnly");
+      Boolean secretFlag = parseOptionalBoolean(secret, "secret");
+      Boolean restartRequiredFlag = parseOptionalBoolean(restartRequired, "restartRequired");
       ConfigurationCatalogExport export =
           requireAdaptor()
               .exportEntries(
@@ -462,7 +509,10 @@ public class ConfigurationCatalogResource {
                   modifiedOnlyFlag,
                   pendingRestartFlag,
                   readOnlyFlag,
-                  visibility);
+                  visibility,
+                  secretFlag,
+                  restartRequiredFlag,
+                  type);
       if (export == null) {
         // Defensive: the adaptor contract is never-null, but an empty envelope beats a 500
         // for a stub/misconfigured bridge (mirrors the list endpoint's null-to-empty rule).

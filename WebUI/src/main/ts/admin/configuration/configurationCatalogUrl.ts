@@ -33,6 +33,9 @@ import { SPA_APP_MOUNT, SPA_PAGES_MOUNT } from "../../app/deepLinks/spaBasename"
  *       {@code readOnly=1/0} is accepted on parse as an alias.</li>
  *   <li>{@code modifiedOnly=1}, {@code pendingRestart=1}, {@code driftedOnly=1} — toggles
  *       ({@code pendingRestartOnly} accepted as a parse alias)</li>
+ *   <li>{@code secret=1}, {@code restartRequired=1} — facet toggles (#9908;
+ *       {@code secretOnly}/{@code restartRequiredOnly} accepted as parse aliases)</li>
+ *   <li>{@code type} — exact data-type filter (#9908; {@code dataType} accepted as an alias)</li>
  *   <li>{@code key} — the inspected entry key</li>
  * </ul>
  *
@@ -51,6 +54,12 @@ export interface ConfigurationCatalogUrlState {
   modifiedOnly: boolean;
   pendingRestartOnly: boolean;
   driftedOnly: boolean;
+  /** Secret-only facet toggle (#9908): server-side `secret=true`. */
+  secretOnly: boolean;
+  /** Restart-required facet toggle (#9908): server-side `restartRequired=true`. */
+  restartRequiredOnly: boolean;
+  /** Exact data-type filter (#9908): server-side `type=`; empty = all types. */
+  dataType: string;
   key: string;
 }
 
@@ -63,6 +72,9 @@ export const DEFAULT_CONFIGURATION_CATALOG_URL_STATE: ConfigurationCatalogUrlSta
   modifiedOnly: false,
   pendingRestartOnly: false,
   driftedOnly: false,
+  secretOnly: false,
+  restartRequiredOnly: false,
+  dataType: "",
   key: "",
 };
 
@@ -78,6 +90,12 @@ export const CONFIGURATION_CATALOG_URL_PARAMS = [
   "pendingRestart",
   "pendingRestartOnly",
   "driftedOnly",
+  "secret",
+  "secretOnly",
+  "restartRequired",
+  "restartRequiredOnly",
+  "type",
+  "dataType",
   "key",
 ] as const;
 
@@ -97,6 +115,17 @@ function parseBooleanFlag(params: URLSearchParams, ...names: string[]): boolean 
     }
   }
   return false;
+}
+
+/**
+ * Facet data-type token (#9908): fail-soft to "" (all types) unless the value is a short
+ * type-shaped token. Catalog data types are short alphabetic tokens (boolean, integer, long,
+ * enum, list, path, string); the length/shape guard additionally keeps deep-link URLs bounded
+ * (canonical facet params are a handful of characters each — never large filter/token state).
+ */
+function parseDataType(params: URLSearchParams): string {
+  const raw = (params.get("type") ?? params.get("dataType") ?? "").trim();
+  return /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(raw) ? raw : "";
 }
 
 function parseAccessFilter(params: URLSearchParams): AccessFilter {
@@ -137,6 +166,9 @@ export function parseConfigurationCatalogUrl(
     modifiedOnly: parseBooleanFlag(params, "modifiedOnly"),
     pendingRestartOnly: parseBooleanFlag(params, "pendingRestart", "pendingRestartOnly"),
     driftedOnly: parseBooleanFlag(params, "driftedOnly"),
+    secretOnly: parseBooleanFlag(params, "secret", "secretOnly"),
+    restartRequiredOnly: parseBooleanFlag(params, "restartRequired", "restartRequiredOnly"),
+    dataType: parseDataType(params),
     key: (params.get("key") ?? "").trim(),
   };
 }
@@ -176,6 +208,15 @@ export function serializeConfigurationCatalogUrl(
   }
   if (state.driftedOnly) {
     params.set("driftedOnly", "1");
+  }
+  if (state.secretOnly) {
+    params.set("secret", "1");
+  }
+  if (state.restartRequiredOnly) {
+    params.set("restartRequired", "1");
+  }
+  if (state.dataType.trim() !== "") {
+    params.set("type", state.dataType.trim());
   }
   if (state.key.trim() !== "") {
     params.set("key", state.key);

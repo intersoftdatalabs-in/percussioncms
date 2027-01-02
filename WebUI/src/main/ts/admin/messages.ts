@@ -1048,6 +1048,12 @@ export const ADMIN_MSG = {
   // Live in-memory vs on-disk drift detection (#9838). TMX serialization for these keys follows
   // the owning pass (cf. #9794/#9797 precedent).
   CONFIG_DRIFTED_ONLY: "perc.ui.admin.configcatalog@Drifted from disk only",
+  // Facet filters (#9908): secret / restart-required toggles + data-type dropdown. TMX
+  // serialization for these keys follows the owning pass (cf. #9794/#9838 precedent).
+  CONFIG_SECRET_ONLY: "perc.ui.admin.configcatalog@Secret only",
+  CONFIG_RESTART_REQUIRED_ONLY: "perc.ui.admin.configcatalog@Restart required only",
+  CONFIG_DATA_TYPE_LABEL: "perc.ui.admin.configcatalog@Data type",
+  CONFIG_DATA_TYPE_ALL: "perc.ui.admin.configcatalog@All data types",
   CONFIG_DRIFT_BADGE: "perc.ui.admin.configcatalog@Drifted",
   CONFIG_DRIFT_BADGE_HINT:
     "perc.ui.admin.configcatalog@The running in-memory value differs from the value on disk",

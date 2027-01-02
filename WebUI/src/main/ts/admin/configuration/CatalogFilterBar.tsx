@@ -40,9 +40,16 @@ export interface CatalogFilterBarProps {
   pendingRestartOnly: boolean;
   /** Live in-memory vs on-disk drift filter (#9838): server-side `driftedOnly=true`. */
   driftedOnly: boolean;
+  /** Secret-only facet toggle (#9908): server-side `secret=true`. */
+  secretOnly: boolean;
+  /** Restart-required facet toggle (#9908): server-side `restartRequired=true`. */
+  restartRequiredOnly: boolean;
+  /** Exact data-type facet (#9908): server-side `type=`; empty = all types. */
+  dataType: string;
   facets: ConfigurationCatalogFacets | null;
   categoryOptions: string[];
   sourceFileOptions: string[];
+  dataTypeOptions: string[];
   loading: boolean;
   exporting: boolean;
   selectedCount: number;
@@ -64,6 +71,9 @@ export interface CatalogFilterBarProps {
   onAccessFilterChange: (value: AccessFilter) => void;
   onPendingRestartOnlyChange: (value: boolean) => void;
   onDriftedOnlyChange: (value: boolean) => void;
+  onSecretOnlyChange: (value: boolean) => void;
+  onRestartRequiredOnlyChange: (value: boolean) => void;
+  onDataTypeChange: (value: string) => void;
   onClearFilters: () => void;
   onSearchSubmit: () => void;
   onExportFormatChange: (value: ConfigurationCatalogExportFormat) => void;
@@ -98,9 +108,13 @@ export function CatalogFilterBar({
   accessFilter,
   pendingRestartOnly,
   driftedOnly,
+  secretOnly,
+  restartRequiredOnly,
+  dataType,
   facets,
   categoryOptions,
   sourceFileOptions,
+  dataTypeOptions,
   loading,
   exporting,
   selectedCount,
@@ -121,6 +135,9 @@ export function CatalogFilterBar({
   onAccessFilterChange,
   onPendingRestartOnlyChange,
   onDriftedOnlyChange,
+  onSecretOnlyChange,
+  onRestartRequiredOnlyChange,
+  onDataTypeChange,
   onClearFilters,
   onSearchSubmit,
   onExportFormatChange,
@@ -318,6 +335,69 @@ export function CatalogFilterBar({
         {message(ADMIN_MSG.CONFIG_DRIFTED_ONLY)}
         {facets ? ` (${facets.inMemoryDriftCount ?? 0})` : ""}
       </label>
+      {/* Facet filters (#9908): secret / restart-required toggles (counts from facets) and the
+          data-type dropdown (options from facets.types). All three are short server query
+          params (`secret=true`, `restartRequired=true`, `type=<token>`). */}
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          fontSize: 13,
+          color: "#475569",
+          paddingBottom: 6,
+        }}
+      >
+        <input
+          type="checkbox"
+          data-testid="config-secret-only"
+          checked={secretOnly}
+          onChange={(e) => onSecretOnlyChange(e.target.checked)}
+        />
+        {message(ADMIN_MSG.CONFIG_SECRET_ONLY)}
+        {facets ? ` (${facets.secretCount ?? 0})` : ""}
+      </label>
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          fontSize: 13,
+          color: "#475569",
+          paddingBottom: 6,
+        }}
+      >
+        <input
+          type="checkbox"
+          data-testid="config-restart-required-only"
+          checked={restartRequiredOnly}
+          onChange={(e) => onRestartRequiredOnlyChange(e.target.checked)}
+        />
+        {message(ADMIN_MSG.CONFIG_RESTART_REQUIRED_ONLY)}
+        {facets ? ` (${facets.restartRequiredCount ?? 0})` : ""}
+      </label>
+      <div>
+        <label htmlFor="perc-config-data-type" style={{ display: "block", fontSize: 12 }}>
+          {message(ADMIN_MSG.CONFIG_DATA_TYPE_LABEL)}
+        </label>
+        <select
+          id="perc-config-data-type"
+          data-testid="config-type-filter"
+          style={inputStyle}
+          value={dataType}
+          onChange={(e) => onDataTypeChange(e.target.value)}
+        >
+          <option value="">{message(ADMIN_MSG.CONFIG_DATA_TYPE_ALL)}</option>
+          {(dataType && !dataTypeOptions.includes(dataType)
+            ? [dataType, ...dataTypeOptions]
+            : dataTypeOptions
+          ).map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </div>
       <button
         type="button"
         data-testid="config-clear-filters"

@@ -612,6 +612,31 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Boolean pendingRestart,
       Boolean readOnly,
       String visibility) {
+    return listEntries(
+        query,
+        category,
+        sourceFile,
+        modifiedOnly,
+        pendingRestart,
+        readOnly,
+        visibility,
+        null,
+        null,
+        null);
+  }
+
+  @Override
+  public List<ConfigurationCatalogEntry> listEntries(
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility,
+      Boolean secret,
+      Boolean restartRequired,
+      String type) {
     requireReadAccess();
     boolean admin = canSeeAdminEntries();
     Map<String, String> xmlValues = configXmlLookup.get();
@@ -629,7 +654,10 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
             .toList();
     List<ConfigurationCatalogEntry> entries = toEnrichedEntries(filtered, xmlValues, discovery);
     return entries.stream()
-        .filter(entry -> matchesEntryFilters(entry, modifiedOnly, pendingRestart))
+        .filter(
+            entry ->
+                matchesEntryFilters(
+                    entry, modifiedOnly, pendingRestart, secret, restartRequired, type))
         .toList();
   }
 
@@ -679,6 +707,23 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     // detection (config.xml / read-only domains / unreadable file) are never counted.
     facets.setInMemoryDriftCount(
         (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getInMemoryDrift())).count());
+    // Facet filters (#9908): secret / restart-required counts over the visible entries plus the
+    // distinct data types present (from the enriched entries, so Designer facets never leak
+    // types that exist only on ADMIN-visibility entries).
+    facets.setSecretCount(
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getSecret())).count());
+    facets.setRestartRequiredCount(
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getRestartRequired())).count());
+    facets.setTypes(
+        entries.stream()
+            .map(ConfigurationCatalogEntry::getDataType)
+            .filter(StringUtils::isNotBlank)
+            .map(String::trim)
+            .collect(
+                java.util.stream.Collectors.toCollection(
+                    () -> new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER)))
+            .stream()
+            .toList());
     // Caller write capability (#9653): same fail-closed Admin check as requireWriteAccess, so the
     // UI renders the read-only state for Designer callers before any write is attempted.
     facets.setCanEdit(admin);
@@ -718,13 +763,32 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    * true} = only pending restart, {@code false} = only not pending, {@code null} = all).
    */
   private static boolean matchesEntryFilters(
-      ConfigurationCatalogEntry entry, Boolean modifiedOnly, Boolean pendingRestart) {
+      ConfigurationCatalogEntry entry,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean secret,
+      Boolean restartRequired,
+      String type) {
     if (Boolean.TRUE.equals(modifiedOnly)
         && !Boolean.TRUE.equals(entry.getModifiedFromDefault())) {
       return false;
     }
     if (pendingRestart != null
         && !pendingRestart.equals(Boolean.TRUE.equals(entry.getPendingRestart()))) {
+      return false;
+    }
+    // Facet filters (#9908): secret/restartRequired are tri-state on the entry flags (absent
+    // counts as false); type is an exact case-insensitive data-type match (blank = all).
+    if (secret != null && !secret.equals(Boolean.TRUE.equals(entry.getSecret()))) {
+      return false;
+    }
+    if (restartRequired != null
+        && !restartRequired.equals(Boolean.TRUE.equals(entry.getRestartRequired()))) {
+      return false;
+    }
+    if (type != null
+        && !type.isBlank()
+        && (entry.getDataType() == null || !entry.getDataType().equalsIgnoreCase(type.trim()))) {
       return false;
     }
     return true;
@@ -917,13 +981,48 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Boolean pendingRestart,
       Boolean readOnly,
       String visibility) {
+    return exportEntries(
+        query,
+        category,
+        sourceFile,
+        modifiedOnly,
+        pendingRestart,
+        readOnly,
+        visibility,
+        null,
+        null,
+        null);
+  }
+
+  @Override
+  public ConfigurationCatalogExport exportEntries(
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility,
+      Boolean secret,
+      Boolean restartRequired,
+      String type) {
     // Delegate to the browse-filtered listEntries so export inherits read RBAC (403 before any
     // lookup), the #9067 visibility filter (Designer-only callers never receive ADMIN entries),
     // the #9482 browse filters (modifiedOnly/pendingRestart/readOnly/visibility identically to
-    // GET /configcatalog, #9558), and the toEntries secret masking verbatim — an export can
-    // never diverge from the list path.
+    // GET /configcatalog, #9558), the #9908 facet filters (secret/restartRequired/type), and the
+    // toEntries secret masking verbatim — an export can never diverge from the list path.
     List<ConfigurationCatalogEntry> entries =
-        listEntries(query, category, sourceFile, modifiedOnly, pendingRestart, readOnly, visibility);
+        listEntries(
+            query,
+            category,
+            sourceFile,
+            modifiedOnly,
+            pendingRestart,
+            readOnly,
+            visibility,
+            secret,
+            restartRequired,
+            type);
     return new ConfigurationCatalogExport(
         ConfigurationCatalogExport.SCHEMA_VERSION,
         Instant.now(clock).toString(),

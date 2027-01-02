@@ -2038,6 +2038,25 @@ describe("configcatalog api", () => {
     expect(String(off.mock.calls[0][0])).not.toContain("driftedOnly");
   });
 
+  it("list sends facet filters secret/restartRequired/type with short values (#9908)", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse([], 200));
+    vi.stubGlobal("fetch", fetchMock);
+    await listConfigurationCatalog({ secret: true, restartRequired: false, type: "integer" });
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("secret=true");
+    expect(url).toContain("restartRequired=false");
+    expect(url).toContain("type=integer");
+    // Facet values are tiny tokens — the request URL stays well within safe header/URL sizes.
+    expect(url.length).toBeLessThan(300);
+    const off = vi.fn(async () => jsonResponse([], 200));
+    vi.stubGlobal("fetch", off);
+    await listConfigurationCatalog({ type: "  " });
+    const offUrl = String(off.mock.calls[0][0]);
+    expect(offUrl).not.toContain("secret=");
+    expect(offUrl).not.toContain("restartRequired=");
+    expect(offUrl).not.toContain("type=");
+  });
+
   it("list omits inactive browse filters from the query string (#9482)", async () => {
     const fetchMock = vi.fn(async () => jsonResponse([], 200));
     vi.stubGlobal("fetch", fetchMock);
@@ -2076,6 +2095,10 @@ describe("configcatalog api", () => {
     expect(facets.readOnlyCount).toBe(1);
     expect(facets.writableCount).toBe(2);
     expect(facets.inMemoryDriftCount).toBe(3);
+    // #9908: legacy payload above carries no facet-filter fields — they degrade to 0/[].
+    expect(facets.secretCount).toBe(0);
+    expect(facets.restartRequiredCount).toBe(0);
+    expect(facets.types).toEqual([]);
     // #9653: caller write capability is coerced from the facets payload.
     expect(facets.canEdit).toBe(false);
   });
@@ -2099,6 +2122,21 @@ describe("configcatalog api", () => {
     expect(
       asConfigurationCatalogFacets({ ConfigurationCatalogFacets: { canEdit: false } }).canEdit,
     ).toBe(false);
+  });
+
+  it("parses secretCount/restartRequiredCount/types facet fields and defaults junk (#9908)", () => {
+    const facets = asConfigurationCatalogFacets({
+      secretCount: 4,
+      restartRequiredCount: "7",
+      types: ["integer", "string", 5, "", "boolean"],
+    });
+    expect(facets.secretCount).toBe(4);
+    expect(facets.restartRequiredCount).toBe(7);
+    expect(facets.types).toEqual(["integer", "string", "boolean"]);
+    const junk = asConfigurationCatalogFacets({ secretCount: -1, types: 42 });
+    expect(junk.secretCount).toBe(0);
+    expect(junk.restartRequiredCount).toBe(0);
+    expect(junk.types).toEqual([]);
   });
 
   it("facets maps 403 to forbidden (#9482)", async () => {

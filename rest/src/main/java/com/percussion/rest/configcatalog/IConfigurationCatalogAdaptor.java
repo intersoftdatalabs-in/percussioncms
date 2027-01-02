@@ -72,6 +72,63 @@ public interface IConfigurationCatalogAdaptor {
       String visibility);
 
   /**
+   * Search/list with facet filters (#9908, child of #9029): adds tri-state {@code secret} and
+   * {@code restartRequired} filters plus an exact case-insensitive {@code type} (data type)
+   * filter on top of {@link #listEntries(String, String, String, Boolean, Boolean, Boolean,
+   * String)}. {@code secret}/{@code restartRequired}: {@code true} keeps only matching entries,
+   * {@code false} keeps only non-matching entries, {@code null} adds no restriction. {@code type}:
+   * blank/null matches all; an unknown type matches nothing (like an unknown category). The
+   * default implementation delegates to the 7-arg method and narrows its (already RBAC- and
+   * visibility-filtered, secret-masked) entries, so existing implementations and test stubs keep
+   * compiling and working unchanged; the production sitemanage adaptor overrides this to filter
+   * during enumeration.
+   *
+   * @return matching entries with masked secret values, never {@code null}
+   */
+  default List<ConfigurationCatalogEntry> listEntries(
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility,
+      Boolean secret,
+      Boolean restartRequired,
+      String type) {
+    List<ConfigurationCatalogEntry> entries =
+        listEntries(
+            query, category, sourceFile, modifiedOnly, pendingRestart, readOnly, visibility);
+    if (entries == null) {
+      return null;
+    }
+    return entries.stream()
+        .filter(entry -> matchesFacetFilters(entry, secret, restartRequired, type))
+        .toList();
+  }
+
+  /** Shared facet narrowing for default adaptor overloads (#9908); null entries never match. */
+  static boolean matchesFacetFilters(
+      ConfigurationCatalogEntry entry, Boolean secret, Boolean restartRequired, String type) {
+    if (entry == null) {
+      return false;
+    }
+    if (secret != null && !secret.equals(Boolean.TRUE.equals(entry.getSecret()))) {
+      return false;
+    }
+    if (restartRequired != null
+        && !restartRequired.equals(Boolean.TRUE.equals(entry.getRestartRequired()))) {
+      return false;
+    }
+    if (type != null
+        && !type.isBlank()
+        && (entry.getDataType() == null || !entry.getDataType().equalsIgnoreCase(type.trim()))) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Server-driven browse facets (#9482, child of #9029): distinct visible categories and source
    * files plus summary counts (total, modifiedCount, pendingRestartCount, readOnlyCount,
    * writableCount). Read requires Admin or Designer role and honors the same visibility rules as
@@ -125,6 +182,41 @@ public interface IConfigurationCatalogAdaptor {
       Boolean pendingRestart,
       Boolean readOnly,
       String visibility);
+
+  /**
+   * Redacted export snapshot with facet-filter parity (#9908): identical filters, RBAC,
+   * visibility filtering, and secret masking as {@link #listEntries(String, String, String,
+   * Boolean, Boolean, Boolean, String, Boolean, Boolean, String)} — implementations must delegate
+   * to that path (or an equivalent one) and never build entries from raw values. The default
+   * implementation delegates to the 7-arg export and narrows the masked envelope entries with the
+   * same predicate as the list default, so existing implementations keep working unchanged; the
+   * production sitemanage adaptor overrides this.
+   *
+   * @return the export envelope with masked entries, never {@code null}
+   */
+  default ConfigurationCatalogExport exportEntries(
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility,
+      Boolean secret,
+      Boolean restartRequired,
+      String type) {
+    ConfigurationCatalogExport export =
+        exportEntries(
+            query, category, sourceFile, modifiedOnly, pendingRestart, readOnly, visibility);
+    if (export == null || export.getEntries() == null) {
+      return export;
+    }
+    export.setEntries(
+        export.getEntries().stream()
+            .filter(entry -> matchesFacetFilters(entry, secret, restartRequired, type))
+            .toList());
+    return export;
+  }
 
   /**
    * Redacted import with dry-run diff and explicit apply (#9120, Slice 3 of #9029). Admin role

@@ -270,4 +270,158 @@ class ConfigurationCatalogFacetsTest {
         IllegalArgumentException.class,
         () -> admin.listEntries(null, null, null, null, null, null, "public"));
   }
+
+  // Facet filters (#9908): secret / restartRequired / data-type narrowing plus the new facet
+  // counts and type list, all over the caller-visible catalog only.
+
+  @Test
+  void facetsIncludeSecretRestartCountsAndSortedTypes() {
+    ConfigurationCatalogFacets facets = adaptor(true).facets();
+    long expectedSecrets =
+        ConfigurationCatalog.DEFINITIONS.stream().filter(ConfigurationCatalog.Definition::secret).count();
+    long expectedRestart =
+        ConfigurationCatalog.DEFINITIONS.stream()
+            .filter(ConfigurationCatalog.Definition::restartRequired)
+            .count();
+    // The discovered read-only definition is restart-required but not secret (ADMIN visibility).
+    expectedRestart += 1;
+    assertEquals((int) expectedSecrets, facets.getSecretCount());
+    assertEquals((int) expectedRestart, facets.getRestartRequiredCount());
+    assertTrue(facets.getTypes().contains("integer"));
+    assertTrue(facets.getTypes().contains("string"));
+    assertTrue(facets.getTypes().contains("boolean"));
+    assertEquals(
+        facets.getTypes().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList(),
+        facets.getTypes());
+    assertEquals(
+        facets.getTypes().stream().map(String::toLowerCase).distinct().count(),
+        facets.getTypes().size());
+  }
+
+  @Test
+  void facetCountsHonorDesignerVisibilityRules() {
+    ConfigurationCatalogFacets facets = adaptor(false).facets();
+    long expectedSecrets =
+        ConfigurationCatalog.DEFINITIONS.stream()
+            .filter(ConfigurationCatalog.Definition::secret)
+            .filter(
+                d -> ConfigurationCatalog.VISIBILITY_DEVELOPER.equals(d.visibility()))
+            .count();
+    long expectedRestart =
+        ConfigurationCatalog.DEFINITIONS.stream()
+            .filter(ConfigurationCatalog.Definition::restartRequired)
+            .filter(
+                d -> ConfigurationCatalog.VISIBILITY_DEVELOPER.equals(d.visibility()))
+            .count();
+    assertEquals((int) expectedSecrets, facets.getSecretCount());
+    assertEquals((int) expectedRestart, facets.getRestartRequiredCount());
+    // Every reported type must come from a DEVELOPER-visible definition or the (ADMIN-only,
+    // hence invisible here) read-only discovery entry must not contribute.
+    var developerTypes =
+        ConfigurationCatalog.DEFINITIONS.stream()
+            .filter(d -> ConfigurationCatalog.VISIBILITY_DEVELOPER.equals(d.visibility()))
+            .map(
+                d ->
+                    d.dataType() == null ? "string" : d.dataType().toLowerCase(java.util.Locale.ROOT))
+            .collect(java.util.stream.Collectors.toSet());
+    assertTrue(
+        facets.getTypes().stream()
+            .allMatch(t -> developerTypes.contains(t.toLowerCase(java.util.Locale.ROOT))));
+  }
+
+  @Test
+  void secretRestartRequiredAndTypeFiltersNarrowList() {
+    ConfigurationCatalogAdaptor admin = adaptor(true);
+
+    List<ConfigurationCatalogEntry> secrets =
+        admin.listEntries(null, null, null, null, null, null, null, true, null, null);
+    assertFalse(secrets.isEmpty());
+    assertTrue(secrets.stream().allMatch(e -> Boolean.TRUE.equals(e.getSecret())));
+    assertTrue(secrets.stream().anyMatch(e -> "auth.mail.password".equals(e.getKey())));
+    assertEquals(admin.facets().getSecretCount(), secrets.size());
+
+    List<ConfigurationCatalogEntry> nonSecrets =
+        admin.listEntries(null, null, null, null, null, null, null, false, null, null);
+    assertTrue(nonSecrets.stream().noneMatch(e -> Boolean.TRUE.equals(e.getSecret())));
+    assertEquals(
+        admin.facets().getTotal() - admin.facets().getSecretCount(), nonSecrets.size());
+
+    List<ConfigurationCatalogEntry> restartRequired =
+        admin.listEntries(null, null, null, null, null, null, null, null, true, null);
+    assertTrue(
+        restartRequired.stream().allMatch(e -> Boolean.TRUE.equals(e.getRestartRequired())));
+    assertEquals(admin.facets().getRestartRequiredCount(), restartRequired.size());
+    assertTrue(
+        admin
+            .listEntries(null, null, null, null, null, null, null, null, false, null)
+            .stream()
+            .noneMatch(e -> Boolean.TRUE.equals(e.getRestartRequired())));
+
+    List<ConfigurationCatalogEntry> integers =
+        admin.listEntries(null, null, null, null, null, null, null, null, null, "integer");
+    assertFalse(integers.isEmpty());
+    assertTrue(integers.stream().allMatch(e -> "integer".equalsIgnoreCase(e.getDataType())));
+    // Type match is case-insensitive.
+    assertEquals(
+        integers.size(),
+        admin.listEntries(null, null, null, null, null, null, null, null, null, "INTEGER").size());
+    assertTrue(
+        admin.listEntries(null, null, null, null, null, null, null, null, null, "STRING").stream()
+            .allMatch(e -> "string".equalsIgnoreCase(e.getDataType())));
+    // Unknown type matches nothing, exactly like an unknown category.
+    assertTrue(
+        admin.listEntries(null, null, null, null, null, null, null, null, null, "no-such-type")
+            .isEmpty());
+  }
+
+  @Test
+  void facetFiltersCombineAndNeverBypassDesignerVisibility() {
+    ConfigurationCatalogAdaptor admin = adaptor(true);
+    List<ConfigurationCatalogEntry> combined =
+        admin.listEntries(null, null, null, null, null, null, null, true, null, "string");
+    assertFalse(combined.isEmpty());
+    assertTrue(
+        combined.stream()
+            .allMatch(
+                e ->
+                    Boolean.TRUE.equals(e.getSecret())
+                        && "string".equalsIgnoreCase(e.getDataType())));
+
+    // The discovered read-only entry is a string/restart-required ADMIN entry.
+    List<ConfigurationCatalogEntry> readOnlyStrings =
+        admin.listEntries(null, null, null, null, null, true, null, null, true, "string");
+    assertEquals(1, readOnlyStrings.size());
+    assertEquals(READ_ONLY_KEY, readOnlyStrings.get(0).getKey());
+
+    ConfigurationCatalogAdaptor designer = adaptor(false);
+    List<ConfigurationCatalogEntry> designerSecrets =
+        designer.listEntries(null, null, null, null, null, null, null, true, null, null);
+    assertTrue(
+        designerSecrets.stream()
+            .allMatch(
+                e ->
+                    Boolean.TRUE.equals(e.getSecret())
+                        && "DEVELOPER".equals(e.getVisibility())));
+    assertTrue(
+        designer
+            .listEntries(null, null, null, null, null, null, null, null, null, "integer")
+            .stream()
+            .allMatch(e -> "DEVELOPER".equals(e.getVisibility())));
+  }
+
+  @Test
+  void exportFacetFiltersMatchListExactly() {
+    ConfigurationCatalogAdaptor admin = adaptor(true);
+    var listed =
+        admin.listEntries(null, null, null, null, null, null, null, true, null, "string");
+    var exported =
+        admin
+            .exportEntries(null, null, null, null, null, null, null, true, null, "string")
+            .getEntries();
+    assertEquals(
+        listed.stream().map(ConfigurationCatalogEntry::getKey).toList(),
+        exported.stream().map(ConfigurationCatalogEntry::getKey).toList());
+    assertTrue(
+        exported.stream().allMatch(e -> Boolean.TRUE.equals(e.getSecret())));
+  }
 }

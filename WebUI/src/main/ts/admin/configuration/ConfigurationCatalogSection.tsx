@@ -146,6 +146,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
   );
   // Live in-memory vs on-disk drift filter (#9838): server-side `driftedOnly=true`.
   const [driftedOnly, setDriftedOnly] = useState(initialUrlState.driftedOnly);
+  // Facet filters (#9908): secret-only / restart-required-only / exact data type.
+  const [secretOnly, setSecretOnly] = useState(initialUrlState.secretOnly);
+  const [restartRequiredOnly, setRestartRequiredOnly] = useState(
+    initialUrlState.restartRequiredOnly,
+  );
+  const [dataType, setDataType] = useState(initialUrlState.dataType);
   // Server-driven catalog facets (#9482): category/source filter options + pill counts.
   const [facets, setFacets] = useState<ConfigurationCatalogFacets | null>(null);
   // Role-aware read-only state (#9653): facets.canEdit === false means the caller (Designer) may
@@ -418,6 +424,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
     accessFilter: AccessFilter;
     pendingRestartOnly: boolean;
     driftedOnly: boolean;
+    secretOnly: boolean;
+    restartRequiredOnly: boolean;
+    dataType: string;
   }>({
     query: "",
     category: "",
@@ -427,6 +436,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
     accessFilter: "all",
     pendingRestartOnly: false,
     driftedOnly: false,
+    secretOnly: false,
+    restartRequiredOnly: false,
+    dataType: "",
   });
 
   // Whether an entry returned by a write still matches the latest applied server-side filters
@@ -443,6 +455,18 @@ export const ConfigurationCatalogSection: React.FC = () => {
         return false;
       }
       if (applied.driftedOnly && entry.inMemoryDrift !== true) {
+        return false;
+      }
+      if (applied.secretOnly && entry.secret !== true) {
+        return false;
+      }
+      if (applied.restartRequiredOnly && entry.restartRequired !== true) {
+        return false;
+      }
+      if (
+        applied.dataType &&
+        (entry.dataType ?? "").toLowerCase() !== applied.dataType.toLowerCase()
+      ) {
         return false;
       }
       if (applied.accessFilter === "readonly" && entry.readOnly !== true) {
@@ -497,6 +521,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
         accessFilter?: AccessFilter;
         pendingRestartOnly?: boolean;
         driftedOnly?: boolean;
+        secretOnly?: boolean;
+        restartRequiredOnly?: boolean;
+        dataType?: string;
       },
       // Multi-key write reconciliation (#9733): keys a completed import / bulk-reset /
       // file-wide rollback just wrote. Reloaded rows already reconcile their own keys
@@ -519,6 +546,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
         const nextAccessFilter = overrides?.accessFilter ?? accessFilter;
         const nextPendingRestartOnly = overrides?.pendingRestartOnly ?? pendingRestartOnly;
         const nextDriftedOnly = overrides?.driftedOnly ?? driftedOnly;
+        const nextSecretOnly = overrides?.secretOnly ?? secretOnly;
+        const nextRestartRequiredOnly =
+          overrides?.restartRequiredOnly ?? restartRequiredOnly;
+        const nextDataType = overrides?.dataType ?? dataType;
         appliedCatalogFilters.current = {
           query: nextQuery,
           category: nextCategory,
@@ -528,6 +559,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
           accessFilter: nextAccessFilter,
           pendingRestartOnly: nextPendingRestartOnly,
           driftedOnly: nextDriftedOnly,
+          secretOnly: nextSecretOnly,
+          restartRequiredOnly: nextRestartRequiredOnly,
+          dataType: nextDataType,
         };
         // Server-side browse filters (#9482): active toggles are sent to GET /configcatalog;
         // inactive filters are omitted from the query string.
@@ -544,6 +578,15 @@ export const ConfigurationCatalogSection: React.FC = () => {
         }
         if (nextDriftedOnly) {
           filters.driftedOnly = true;
+        }
+        if (nextSecretOnly) {
+          filters.secret = true;
+        }
+        if (nextRestartRequiredOnly) {
+          filters.restartRequired = true;
+        }
+        if (nextDataType) {
+          filters.type = nextDataType;
         }
         if (nextAccessFilter !== "all") {
           filters.readOnly = nextAccessFilter === "readonly";
@@ -598,6 +641,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
           !filters.modifiedOnly &&
           !filters.pendingRestart &&
           !filters.driftedOnly &&
+          !filters.secret &&
+          !filters.restartRequired &&
+          !filters.type &&
           filters.readOnly === undefined &&
           !filters.visibility;
         const clearedPendingKeys = new Set(
@@ -697,6 +743,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
       accessFilter,
       pendingRestartOnly,
       driftedOnly,
+      secretOnly,
+      restartRequiredOnly,
+      dataType,
       matchesActiveEntryFilters,
     ],
   );
@@ -824,6 +873,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setAccessFilter("all");
     setPendingRestartOnly(false);
     setDriftedOnly(false);
+    setSecretOnly(false);
+    setRestartRequiredOnly(false);
+    setDataType("");
     void load({
       query: "",
       category: "",
@@ -833,6 +885,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
       accessFilter: "all",
       pendingRestartOnly: false,
       driftedOnly: false,
+      secretOnly: false,
+      restartRequiredOnly: false,
+      dataType: "",
     });
   }, [load]);
 
@@ -849,9 +904,22 @@ export const ConfigurationCatalogSection: React.FC = () => {
           (accessFilter === "all" ||
             (accessFilter === "readonly" ? e.readOnly === true : e.readOnly !== true)) &&
           (!pendingRestartOnly || e.pendingRestart === true) &&
-          (!driftedOnly || e.inMemoryDrift === true),
+          (!driftedOnly || e.inMemoryDrift === true) &&
+          (!secretOnly || e.secret === true) &&
+          (!restartRequiredOnly || e.restartRequired === true) &&
+          (!dataType || (e.dataType ?? "").toLowerCase() === dataType.toLowerCase()),
       ),
-    [entries, modifiedOnly, visibility, accessFilter, pendingRestartOnly, driftedOnly],
+    [
+      entries,
+      modifiedOnly,
+      visibility,
+      accessFilter,
+      pendingRestartOnly,
+      driftedOnly,
+      secretOnly,
+      restartRequiredOnly,
+      dataType,
+    ],
   );
 
   // Bulk reset selection (#9655): only visible, modified, writable entries can be selected.
@@ -915,6 +983,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
   );
   const sourceFileOptions = useMemo(
     () => (facets ? facets.sourceFiles : distinctSorted(entries.map((e) => e.sourceFile))),
+    [facets, entries],
+  );
+  // Data-type options (#9908): facets.types first, falling back to distinct row values.
+  const dataTypeOptions = useMemo(
+    () =>
+      facets
+        ? (facets.types ?? distinctSorted(entries.map((e) => e.dataType)))
+        : distinctSorted(entries.map((e) => e.dataType)),
     [facets, entries],
   );
 
@@ -1026,6 +1102,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
       modifiedOnly,
       pendingRestartOnly,
       driftedOnly,
+      secretOnly,
+      restartRequiredOnly,
+      dataType,
       key: selected?.key ?? pendingDeepLinkKeyRef.current,
     });
   }, [
@@ -1037,6 +1116,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
     modifiedOnly,
     pendingRestartOnly,
     driftedOnly,
+    secretOnly,
+    restartRequiredOnly,
+    dataType,
     selected?.key,
     // Settlement matters: a suppressed deep-link failure clears the pending
     // key ref without any other dep changing, so the loading flip is what
@@ -1838,6 +1920,15 @@ export const ConfigurationCatalogSection: React.FC = () => {
       if (driftedOnly) {
         filters.driftedOnly = true;
       }
+      if (secretOnly) {
+        filters.secret = true;
+      }
+      if (restartRequiredOnly) {
+        filters.restartRequired = true;
+      }
+      if (dataType) {
+        filters.type = dataType;
+      }
       if (accessFilter !== "all") {
         filters.readOnly = accessFilter === "readonly";
       }
@@ -1869,6 +1960,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
     modifiedOnly,
     pendingRestartOnly,
     driftedOnly,
+    secretOnly,
+    restartRequiredOnly,
+    dataType,
     accessFilter,
     visibility,
     exportFormat,
@@ -3080,9 +3174,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
         accessFilter={accessFilter}
         pendingRestartOnly={pendingRestartOnly}
         driftedOnly={driftedOnly}
+        secretOnly={secretOnly}
+        restartRequiredOnly={restartRequiredOnly}
+        dataType={dataType}
         facets={facets}
         categoryOptions={categoryOptions}
         sourceFileOptions={sourceFileOptions}
+        dataTypeOptions={dataTypeOptions}
         loading={loading}
         exporting={exporting}
         exportFormat={exportFormat}
@@ -3117,6 +3215,18 @@ export const ConfigurationCatalogSection: React.FC = () => {
         onDriftedOnlyChange={(nextDriftedOnly) => {
           setDriftedOnly(nextDriftedOnly);
           void load({ driftedOnly: nextDriftedOnly });
+        }}
+        onSecretOnlyChange={(nextSecretOnly) => {
+          setSecretOnly(nextSecretOnly);
+          void load({ secretOnly: nextSecretOnly });
+        }}
+        onRestartRequiredOnlyChange={(nextRestartRequiredOnly) => {
+          setRestartRequiredOnly(nextRestartRequiredOnly);
+          void load({ restartRequiredOnly: nextRestartRequiredOnly });
+        }}
+        onDataTypeChange={(nextDataType) => {
+          setDataType(nextDataType);
+          void load({ dataType: nextDataType });
         }}
         onClearFilters={clearFilters}
         onSearchSubmit={() => {
@@ -3265,6 +3375,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
             accessFilter,
             pendingRestartOnly ? "1" : "0",
             driftedOnly ? "1" : "0",
+            secretOnly ? "1" : "0",
+            restartRequiredOnly ? "1" : "0",
+            dataType,
           ].join("|")}
         />
       )}

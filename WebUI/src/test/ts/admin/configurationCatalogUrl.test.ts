@@ -35,6 +35,9 @@ const FULL_STATE: ConfigurationCatalogUrlState = {
   modifiedOnly: true,
   pendingRestartOnly: true,
   driftedOnly: true,
+  secretOnly: true,
+  restartRequiredOnly: true,
+  dataType: "integer",
   key: "bindPort",
 };
 
@@ -198,6 +201,54 @@ describe("configurationCatalogUrl (#9795)", () => {
       replaceAdminTabUrl("configuration");
       expect(window.location.pathname).toBe("/cm/app/admin/configuration");
     });
+  });
+
+  // Facet filters (#9908): short canonical params only — secret=1 / restartRequired=1 /
+  // type=<token>. The bounded-length assertions guard against ever stuffing large filter or
+  // token state into the query string (safe URL/header sizes).
+  it("round-trips the facet filters with short canonical params", () => {
+    const params = serializeConfigurationCatalogUrl(FULL_STATE);
+    expect(params.get("secret")).toBe("1");
+    expect(params.get("restartRequired")).toBe("1");
+    expect(params.get("type")).toBe("integer");
+    expect(parseConfigurationCatalogUrl(`?${params.toString()}`)).toEqual(FULL_STATE);
+    // Every facet value is a tiny token (flag "1" or a short type name).
+    expect(params.get("secret")!.length).toBeLessThanOrEqual(5);
+    expect(params.get("restartRequired")!.length).toBeLessThanOrEqual(5);
+    expect(params.get("type")!.length).toBeLessThanOrEqual(32);
+    expect(params.toString().length).toBeLessThan(300);
+  });
+
+  it("accepts facet aliases and canonicalizes them away", () => {
+    const parsed = parseConfigurationCatalogUrl(
+      "?secretOnly=true&restartRequiredOnly=1&dataType=boolean",
+    );
+    expect(parsed.secretOnly).toBe(true);
+    expect(parsed.restartRequiredOnly).toBe(true);
+    expect(parsed.dataType).toBe("boolean");
+    const params = serializeConfigurationCatalogUrl(parsed);
+    expect(params.get("secret")).toBe("1");
+    expect(params.get("restartRequired")).toBe("1");
+    expect(params.get("type")).toBe("boolean");
+    expect(params.has("secretOnly")).toBe(false);
+    expect(params.has("restartRequiredOnly")).toBe(false);
+    expect(params.has("dataType")).toBe(false);
+  });
+
+  it("drops oversized or malformed type values instead of carrying them in the URL", () => {
+    expect(parseConfigurationCatalogUrl(`?type=${"x".repeat(200)}`).dataType).toBe("");
+    expect(parseConfigurationCatalogUrl("?type=not%20a%20type").dataType).toBe("");
+    expect(parseConfigurationCatalogUrl("?type=1integer").dataType).toBe("");
+    expect(parseConfigurationCatalogUrl("?secret=banana&restartRequired=yes")).toEqual(
+      DEFAULT_CONFIGURATION_CATALOG_URL_STATE,
+    );
+    // A stale owned `type` param is stripped when the facet filter is cleared.
+    expect(
+      serializeConfigurationCatalogUrl(
+        DEFAULT_CONFIGURATION_CATALOG_URL_STATE,
+        "?type=integer&secret=1",
+      ).has("type"),
+    ).toBe(false);
   });
 
   it("removing the selected key keeps the remaining filters", () => {

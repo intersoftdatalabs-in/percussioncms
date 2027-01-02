@@ -61,30 +61,31 @@ public class ConfigurationCatalogResourceTest {
   @Test
   public void listDelegatesQueryCategoryAndSourceFile() {
     when(adaptor.listEntries(
-            "bind", "Server", "server.properties", null, null, null, null))
+            "bind", "Server", "server.properties", null, null, null, null, null, null, null))
         .thenReturn(List.of(entry("bindPort")));
     List<ConfigurationCatalogEntry> out =
         resource.listEntries(
-            "bind", "Server", "server.properties", null, null, null, null, null);
+            "bind", "Server", "server.properties", null, null, null, null, null, null, null, null);
     assertEquals(1, out.size());
     assertEquals("bindPort", out.get(0).getKey());
-    verify(adaptor).listEntries("bind", "Server", "server.properties", null, null, null, null);
+    verify(adaptor)
+        .listEntries("bind", "Server", "server.properties", null, null, null, null, null, null, null);
   }
 
   @Test
   public void listNullFromAdaptorBecomesEmpty() {
-    when(adaptor.listEntries(null, null, null, null, null, null, null)).thenReturn(null);
-    assertTrue(resource.listEntries(null, null, null, null, null, null, null, null).isEmpty());
+    when(adaptor.listEntries(null, null, null, null, null, null, null, null, null, null)).thenReturn(null);
+    assertTrue(resource.listEntries(null, null, null, null, null, null, null, null, null, null, null).isEmpty());
   }
 
   @Test
   public void listForbiddenPassesThrough() {
-    when(adaptor.listEntries(null, null, null, null, null, null, null))
+    when(adaptor.listEntries(null, null, null, null, null, null, null, null, null, null))
         .thenThrow(new WebApplicationException("Admin or Designer required", 403));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.listEntries(null, null, null, null, null, null, null, null));
+            () -> resource.listEntries(null, null, null, null, null, null, null, null, null, null, null));
     assertEquals(403, ex.getResponse().getStatus());
   }
 
@@ -120,12 +121,12 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void unexpectedFailureIs500() {
-    when(adaptor.listEntries(null, null, null, null, null, null, null))
+    when(adaptor.listEntries(null, null, null, null, null, null, null, null, null, null))
         .thenThrow(new IllegalStateException("boom"));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.listEntries(null, null, null, null, null, null, null, null));
+            () -> resource.listEntries(null, null, null, null, null, null, null, null, null, null, null));
     assertEquals(500, ex.getResponse().getStatus());
     assertNull(ex.getResponse().getEntity());
   }
@@ -154,12 +155,12 @@ public class ConfigurationCatalogResourceTest {
     expected.setChangedBy("adminUser");
     expected.setChangedAt("2026-01-01T10:00:00Z");
     expected.setRestartRequiredSince("2026-01-01T10:00:00Z");
-    when(adaptor.listEntries(null, null, null, null, null, null, null))
+    when(adaptor.listEntries(null, null, null, null, null, null, null, null, null, null))
         .thenReturn(List.of(expected));
     when(adaptor.updateValue("bindPort", "8080", null)).thenReturn(expected);
 
     ConfigurationCatalogEntry listed =
-        resource.listEntries(null, null, null, null, null, null, null, null).get(0);
+        resource.listEntries(null, null, null, null, null, null, null, null, null, null, null).get(0);
     assertEquals("adminUser", listed.getChangedBy());
     assertEquals("2026-01-01T10:00:00Z", listed.getChangedAt());
     assertEquals("2026-01-01T10:00:00Z", listed.getRestartRequiredSince());
@@ -180,7 +181,7 @@ public class ConfigurationCatalogResourceTest {
     expected.setMinValue(1L);
     expected.setMaxValue(65535L);
     when(adaptor.findEntryByKey("bindPort")).thenReturn(expected);
-    when(adaptor.listEntries(null, null, null, null, null, null, null))
+    when(adaptor.listEntries(null, null, null, null, null, null, null, null, null, null))
         .thenReturn(List.of(expected));
 
     ConfigurationCatalogEntry detail = resource.getEntry("bindPort");
@@ -190,7 +191,7 @@ public class ConfigurationCatalogResourceTest {
     assertEquals(65535L, detail.getMaxValue());
 
     ConfigurationCatalogEntry listed =
-        resource.listEntries(null, null, null, null, null, null, null, null).get(0);
+        resource.listEntries(null, null, null, null, null, null, null, null, null, null, null).get(0);
     assertEquals(Boolean.FALSE, listed.getAllowEmpty());
     assertEquals(1L, listed.getMinValue());
     assertEquals(65535L, listed.getMaxValue());
@@ -1024,9 +1025,9 @@ public class ConfigurationCatalogResourceTest {
     ConfigurationCatalogExport expected =
         new ConfigurationCatalogExport(
             ConfigurationCatalogExport.SCHEMA_VERSION, "2026-01-01T00:00:00Z", List.of(entry));
-    when(adaptor.exportEntries("bind", "Server", "server.properties", null, null, null, null)).thenReturn(expected);
+    when(adaptor.exportEntries("bind", "Server", "server.properties", null, null, null, null, null, null, null)).thenReturn(expected);
     Response response =
-        resource.exportEntries("bind", "Server", "server.properties", null, null, null, null, null, null);
+        resource.exportEntries("bind", "Server", "server.properties", null, null, null, null, null, null, null, null, null);
     assertEquals(200, response.getStatus());
     assertEquals(
         "attachment; filename=\"configuration-catalog-export.json\"",
@@ -1037,13 +1038,14 @@ public class ConfigurationCatalogResourceTest {
     assertEquals("2026-01-01T00:00:00Z", out.getExportedAt());
     assertEquals(1, out.getEntries().size());
     assertEquals("bindPort", out.getEntries().get(0).getKey());
-    verify(adaptor).exportEntries("bind", "Server", "server.properties", null, null, null, null);
+    verify(adaptor)
+        .exportEntries("bind", "Server", "server.properties", null, null, null, null, null, null, null);
   }
 
   @Test
   public void exportNullFromAdaptorBecomesEmptyEnvelopeWithHeaders() {
-    when(adaptor.exportEntries(null, null, null, null, null, null, null)).thenReturn(null);
-    Response response = resource.exportEntries(null, null, null, null, null, null, null, null, null);
+    when(adaptor.exportEntries(null, null, null, null, null, null, null, null, null, null)).thenReturn(null);
+    Response response = resource.exportEntries(null, null, null, null, null, null, null, null, null, null, null, null);
     assertEquals(200, response.getStatus());
     assertEquals("no-store", response.getHeaderString("Cache-Control"));
     ConfigurationCatalogExport out = (ConfigurationCatalogExport) response.getEntity();
@@ -1056,8 +1058,8 @@ public class ConfigurationCatalogResourceTest {
   public void exportNullEntriesBecomeEmptyList() {
     ConfigurationCatalogExport expected =
         new ConfigurationCatalogExport(ConfigurationCatalogExport.SCHEMA_VERSION, "t", null);
-    when(adaptor.exportEntries(null, null, null, null, null, null, null)).thenReturn(expected);
-    Response response = resource.exportEntries(null, null, null, null, null, null, null, null, null);
+    when(adaptor.exportEntries(null, null, null, null, null, null, null, null, null, null)).thenReturn(expected);
+    Response response = resource.exportEntries(null, null, null, null, null, null, null, null, null, null, null, null);
     ConfigurationCatalogExport out = (ConfigurationCatalogExport) response.getEntity();
     assertTrue(out.getEntries().isEmpty());
   }
@@ -1065,18 +1067,18 @@ public class ConfigurationCatalogResourceTest {
   @Test
   public void exportForbiddenPassesThrough403() {
     // RBAC runs in the adaptor, so a non-privileged caller gets 403 before any envelope exists.
-    when(adaptor.exportEntries(null, null, null, null, null, null, null))
+    when(adaptor.exportEntries(null, null, null, null, null, null, null, null, null, null))
         .thenThrow(new WebApplicationException("Admin or Designer required", 403));
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.exportEntries(null, null, null, null, null, null, null, null, null));
+        assertThrows(WebApplicationException.class, () -> resource.exportEntries(null, null, null, null, null, null, null, null, null, null, null, null));
     assertEquals(403, ex.getResponse().getStatus());
   }
 
   @Test
   public void exportUnexpectedFailureIs500() {
-    when(adaptor.exportEntries(null, null, null, null, null, null, null)).thenThrow(new IllegalStateException("boom"));
+    when(adaptor.exportEntries(null, null, null, null, null, null, null, null, null, null)).thenThrow(new IllegalStateException("boom"));
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.exportEntries(null, null, null, null, null, null, null, null, null));
+        assertThrows(WebApplicationException.class, () -> resource.exportEntries(null, null, null, null, null, null, null, null, null, null, null, null));
     assertEquals(500, ex.getResponse().getStatus());
     assertNull(ex.getResponse().getEntity());
   }
@@ -1088,15 +1090,15 @@ public class ConfigurationCatalogResourceTest {
         new ConfigurationCatalogExport(
             ConfigurationCatalogExport.SCHEMA_VERSION, "2026-01-01T00:00:00Z", List.of());
     when(adaptor.exportEntries(
-            "bind", "Server", "server.properties", true, false, true, "ADMIN"))
+            "bind", "Server", "server.properties", true, false, true, "ADMIN", null, null, null))
         .thenReturn(expected);
     Response response =
         resource.exportEntries(
-            "bind", "Server", "server.properties", "true", "false", "true", "ADMIN", null, "json");
+            "bind", "Server", "server.properties", "true", "false", "true", "ADMIN", null, null, null, null, "json");
     assertEquals(200, response.getStatus());
     assertEquals("no-store", response.getHeaderString("Cache-Control"));
     verify(adaptor)
-        .exportEntries("bind", "Server", "server.properties", true, false, true, "ADMIN");
+        .exportEntries("bind", "Server", "server.properties", true, false, true, "ADMIN", null, null, null);
   }
 
   @Test
@@ -1110,9 +1112,9 @@ public class ConfigurationCatalogResourceTest {
             ConfigurationCatalogExport.SCHEMA_VERSION,
             "2026-01-01T00:00:00Z",
             List.of(entry("bindPort"), secret));
-    when(adaptor.exportEntries(null, null, null, null, null, null, null)).thenReturn(expected);
+    when(adaptor.exportEntries(null, null, null, null, null, null, null, null, null, null)).thenReturn(expected);
     Response response =
-        resource.exportEntries(null, null, null, null, null, null, null, null, "csv");
+        resource.exportEntries(null, null, null, null, null, null, null, null, null, null, null, "csv");
     assertEquals(200, response.getStatus());
     assertEquals("text/csv", response.getMediaType().toString());
     assertEquals(
@@ -1134,9 +1136,9 @@ public class ConfigurationCatalogResourceTest {
     ConfigurationCatalogExport expected =
         new ConfigurationCatalogExport(
             ConfigurationCatalogExport.SCHEMA_VERSION, "2026-01-01T00:00:00Z", List.of(port));
-    when(adaptor.exportEntries(null, null, null, null, null, null, null)).thenReturn(expected);
+    when(adaptor.exportEntries(null, null, null, null, null, null, null, null, null, null)).thenReturn(expected);
     Response response =
-        resource.exportEntries(null, null, null, null, null, null, null, null, "properties");
+        resource.exportEntries(null, null, null, null, null, null, null, null, null, null, null, "properties");
     assertEquals(200, response.getStatus());
     assertEquals("text/plain", response.getMediaType().toString());
     assertEquals(
@@ -1150,22 +1152,22 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void exportInvalidFormatIs400AfterAdaptorRuns() {
-    when(adaptor.exportEntries(null, null, null, null, null, null, null))
+    when(adaptor.exportEntries(null, null, null, null, null, null, null, null, null, null))
         .thenReturn(
             new ConfigurationCatalogExport(
                 ConfigurationCatalogExport.SCHEMA_VERSION, "t", List.of()));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.exportEntries(null, null, null, null, null, null, null, null, "xml"));
+            () -> resource.exportEntries(null, null, null, null, null, null, null, null, null, null, null, "xml"));
     assertEquals(400, ex.getResponse().getStatus());
     // RBAC ran first (audit-export pattern): a forbidden caller never sees the 400.
-    when(adaptor.exportEntries(null, null, null, null, null, null, null))
+    when(adaptor.exportEntries(null, null, null, null, null, null, null, null, null, null))
         .thenThrow(new WebApplicationException("Admin or Designer required", 403));
     WebApplicationException forbidden =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.exportEntries(null, null, null, null, null, null, null, null, "xml"));
+            () -> resource.exportEntries(null, null, null, null, null, null, null, null, null, null, null, "xml"));
     assertEquals(403, forbidden.getResponse().getStatus());
   }
 
@@ -1176,14 +1178,14 @@ public class ConfigurationCatalogResourceTest {
             WebApplicationException.class,
             () ->
                 resource.exportEntries(
-                    null, null, null, "yes", null, null, null, null, null));
+                    null, null, null, "yes", null, null, null, null, null, null, null, null));
     assertEquals(400, boolEx.getResponse().getStatus());
-    when(adaptor.exportEntries(null, null, null, null, null, null, "ROOT"))
+    when(adaptor.exportEntries(null, null, null, null, null, null, "ROOT", null, null, null))
         .thenThrow(new IllegalArgumentException("Invalid visibility 'ROOT'"));
     WebApplicationException visEx =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.exportEntries(null, null, null, null, null, null, "ROOT", null, "csv"));
+            () -> resource.exportEntries(null, null, null, null, null, null, "ROOT", null, null, null, null, "csv"));
     assertEquals(400, visEx.getResponse().getStatus());
   }
 
@@ -1628,14 +1630,14 @@ public class ConfigurationCatalogResourceTest {
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> unconfigured.listEntries(null, null, null, null, null, null, null, null));
+            () -> unconfigured.listEntries(null, null, null, null, null, null, null, null, null, null, null));
     assertEquals(503, ex.getResponse().getStatus());
     assertEquals(503, Response.Status.SERVICE_UNAVAILABLE.getStatusCode());
     WebApplicationException exportEx =
         assertThrows(
             WebApplicationException.class,
             () ->
-                unconfigured.exportEntries(null, null, null, null, null, null, null, null, null));
+                unconfigured.exportEntries(null, null, null, null, null, null, null, null, null, null, null, null));
     assertEquals(503, exportEx.getResponse().getStatus());
     WebApplicationException importEx =
         assertThrows(
@@ -1663,14 +1665,14 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void listDelegatesBrowseFiltersToAdaptor() {
-    when(adaptor.listEntries("bind", "Server", "server.properties", true, true, false, "ADMIN"))
+    when(adaptor.listEntries("bind", "Server", "server.properties", true, true, false, "ADMIN", null, null, null))
         .thenReturn(List.of(entry("bindPort")));
     List<ConfigurationCatalogEntry> out =
         resource.listEntries(
-            "bind", "Server", "server.properties", "true", "true", "false", "ADMIN", null);
+            "bind", "Server", "server.properties", "true", "true", "false", "ADMIN", null, null, null, null);
     assertEquals(1, out.size());
     verify(adaptor)
-        .listEntries("bind", "Server", "server.properties", true, true, false, "ADMIN");
+        .listEntries("bind", "Server", "server.properties", true, true, false, "ADMIN", null, null, null);
   }
 
   @Test
@@ -1680,30 +1682,30 @@ public class ConfigurationCatalogResourceTest {
             WebApplicationException.class,
             () ->
                 resource.listEntries(
-                    null, null, null, "maybe", null, null, null, null));
+                    null, null, null, "maybe", null, null, null, null, null, null, null));
     assertEquals(400, ex.getResponse().getStatus());
     WebApplicationException ex2 =
         assertThrows(
             WebApplicationException.class,
             () ->
                 resource.listEntries(
-                    null, null, null, null, "yes", null, null, null));
+                    null, null, null, null, "yes", null, null, null, null, null, null));
     assertEquals(400, ex2.getResponse().getStatus());
     WebApplicationException ex3 =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.listEntries(null, null, null, null, null, "1", null, null));
+            () -> resource.listEntries(null, null, null, null, null, "1", null, null, null, null, null));
     assertEquals(400, ex3.getResponse().getStatus());
   }
 
   @Test
   public void listInvalidVisibilityFromAdaptorIs400() {
-    when(adaptor.listEntries(null, null, null, null, null, null, "public"))
+    when(adaptor.listEntries(null, null, null, null, null, null, "public", null, null, null))
         .thenThrow(new IllegalArgumentException("Invalid visibility 'public': expected ADMIN or DEVELOPER"));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.listEntries(null, null, null, null, null, null, "public", null));
+            () -> resource.listEntries(null, null, null, null, null, null, "public", null, null, null, null));
     assertEquals(400, ex.getResponse().getStatus());
   }
 
@@ -1963,11 +1965,11 @@ public class ConfigurationCatalogResourceTest {
     synced.setOnDiskValue("smtp.example.com");
     ConfigurationCatalogEntry configXml = entry("requestRoot");
     configXml.setSourceFile("config.xml");
-    when(adaptor.listEntries(null, null, null, null, null, null, null))
+    when(adaptor.listEntries(null, null, null, null, null, null, null, null, null, null))
         .thenReturn(List.of(drifted, synced, configXml));
 
     List<ConfigurationCatalogEntry> filtered =
-        resource.listEntries(null, null, null, null, null, null, null, "true");
+        resource.listEntries(null, null, null, null, null, null, null, "true", null, null, null);
 
     assertEquals(1, filtered.size());
     assertEquals("bindPort", filtered.get(0).getKey());
@@ -1980,11 +1982,11 @@ public class ConfigurationCatalogResourceTest {
     synced.setInMemoryDrift(false);
     ConfigurationCatalogEntry drifted = entry("bindPort");
     drifted.setInMemoryDrift(true);
-    when(adaptor.listEntries(null, null, null, null, null, null, null))
+    when(adaptor.listEntries(null, null, null, null, null, null, null, null, null, null))
         .thenReturn(List.of(synced, drifted));
 
-    assertEquals(2, resource.listEntries(null, null, null, null, null, null, null, null).size());
-    assertEquals(2, resource.listEntries(null, null, null, null, null, null, null, "false").size());
+    assertEquals(2, resource.listEntries(null, null, null, null, null, null, null, null, null, null, null).size());
+    assertEquals(2, resource.listEntries(null, null, null, null, null, null, null, "false", null, null, null).size());
   }
 
   @Test
@@ -1992,7 +1994,7 @@ public class ConfigurationCatalogResourceTest {
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.listEntries(null, null, null, null, null, null, null, "maybe"));
+            () -> resource.listEntries(null, null, null, null, null, null, null, "maybe", null, null, null));
     assertEquals(400, ex.getResponse().getStatus());
   }
 
@@ -2003,7 +2005,7 @@ public class ConfigurationCatalogResourceTest {
     drifted.setOnDiskValue("9999");
     ConfigurationCatalogEntry synced = entry("auth.mail.host");
     synced.setInMemoryDrift(false);
-    when(adaptor.exportEntries(null, null, null, null, null, null, null))
+    when(adaptor.exportEntries(null, null, null, null, null, null, null, null, null, null))
         .thenReturn(
             new ConfigurationCatalogExport(
                 ConfigurationCatalogExport.SCHEMA_VERSION,
@@ -2011,7 +2013,7 @@ public class ConfigurationCatalogResourceTest {
                 List.of(drifted, synced)));
 
     Response response =
-        resource.exportEntries(null, null, null, null, null, null, null, "true", "json");
+        resource.exportEntries(null, null, null, null, null, null, null, "true", null, null, null, "json");
 
     assertEquals(200, response.getStatus());
     ConfigurationCatalogExport exported = (ConfigurationCatalogExport) response.getEntity();
@@ -2026,7 +2028,7 @@ public class ConfigurationCatalogResourceTest {
             WebApplicationException.class,
             () ->
                 resource.exportEntries(
-                    null, null, null, null, null, null, null, "nope", "json"));
+                    null, null, null, null, null, null, null, "nope", null, null, null, "json"));
     assertEquals(400, ex.getResponse().getStatus());
   }
 
@@ -2273,5 +2275,78 @@ public class ConfigurationCatalogResourceTest {
         "v1.colon", propertiesRequest.getExpectedTokens().get("log4j2.logger.com.example:extra.level"));
     assertEquals("bindPort=8080\n", propertiesRequest.getPropertiesText());
     assertEquals(Boolean.FALSE, propertiesRequest.getDryRun());
+  }
+
+  // Facet filters (#9908): secret / restartRequired / type delegate to the adaptor overloads on
+  // both list and export; invalid booleans are 400 before the adaptor runs.
+
+  @Test
+  public void listDelegatesFacetFiltersToAdaptor() {
+    when(adaptor.listEntries(
+            "bind", "Server", "server.properties", null, null, null, null, true, false, "integer"))
+        .thenReturn(List.of(entry("bindPort")));
+    List<ConfigurationCatalogEntry> out =
+        resource.listEntries(
+            "bind", "Server", "server.properties", null, null, null, null, null, "true", "false", "integer");
+    assertEquals(1, out.size());
+    verify(adaptor)
+        .listEntries(
+            "bind", "Server", "server.properties", null, null, null, null, true, false, "integer");
+  }
+
+  @Test
+  public void listInvalidFacetBooleanIs400() {
+    WebApplicationException secretEx =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.listEntries(
+                    null, null, null, null, null, null, null, null, "maybe", null, null));
+    assertEquals(400, secretEx.getResponse().getStatus());
+    WebApplicationException restartEx =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.listEntries(
+                    null, null, null, null, null, null, null, null, null, "yes", null));
+    assertEquals(400, restartEx.getResponse().getStatus());
+  }
+
+  @Test
+  public void exportDelegatesFacetFiltersIdenticallyToList() {
+    ConfigurationCatalogExport expected =
+        new ConfigurationCatalogExport(
+            ConfigurationCatalogExport.SCHEMA_VERSION, "2026-01-01T00:00:00Z", List.of(entry("bindPort")));
+    when(adaptor.exportEntries(
+            null, null, null, null, null, null, null, false, true, "boolean"))
+        .thenReturn(expected);
+    Response response =
+        resource.exportEntries(
+            null, null, null, null, null, null, null, null, "false", "true", "boolean", "json");
+    assertEquals(200, response.getStatus());
+    verify(adaptor)
+        .exportEntries(null, null, null, null, null, null, null, false, true, "boolean");
+  }
+
+  @Test
+  public void exportInvalidFacetBooleanIs400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.exportEntries(
+                    null, null, null, null, null, null, null, null, "nope", null, null, "json"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void facetsNullTypesBecomeEmptyList() {
+    ConfigurationCatalogFacets facets = new ConfigurationCatalogFacets();
+    facets.setTypes(null);
+    when(adaptor.facets()).thenReturn(facets);
+    ConfigurationCatalogFacets out = resource.getFacets();
+    assertTrue(out.getTypes().isEmpty());
+    assertEquals(0, out.getSecretCount());
+    assertEquals(0, out.getRestartRequiredCount());
   }
 }
