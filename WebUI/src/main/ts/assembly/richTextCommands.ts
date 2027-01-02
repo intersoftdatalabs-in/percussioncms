@@ -2118,18 +2118,20 @@ function convertBlockToCodeBlock(
   block.replaceWith(pre);
   if (points != null) {
     // Code children mirror the block's child list, so in-range offsets
-    // carry over unchanged; an offset past the last child collapses to the
-    // matching edge of the wrapper instead.
+    // (the end offset included) carry over unchanged; an offset past the
+    // last child collapses to the wrapper's end edge for BOTH endpoints,
+    // so a collapsed caret stays collapsed instead of spanning the <pre>
+    // (agy round-2 nit, #9914).
     if (points.startNode === block) {
-      if (points.startOffset < code.childNodes.length) {
+      if (points.startOffset <= code.childNodes.length) {
         points.startNode = code;
       } else {
         points.startNode = pre;
-        points.startOffset = 0;
+        points.startOffset = 1;
       }
     }
     if (points.endNode === block) {
-      if (points.endOffset < code.childNodes.length) {
+      if (points.endOffset <= code.childNodes.length) {
         points.endNode = code;
       } else {
         points.endNode = pre;

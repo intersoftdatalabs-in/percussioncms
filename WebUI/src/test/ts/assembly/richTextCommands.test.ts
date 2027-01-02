@@ -1969,6 +1969,25 @@ describe("richTextCommands", () => {
       expect(el.innerHTML).toBe(before);
     });
 
+    it("keeps an end-of-block caret collapsed when converting to a code block", () => {
+      const el = region("<p>x = 1</p>");
+      const paragraph = el.querySelector("p") as HTMLElement;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.selectNodeContents(paragraph);
+      range.collapse(false);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      const restored = doc.getSelection()?.getRangeAt(0);
+      expect(restored?.collapsed).toBe(true);
+      expect(el.querySelector("pre")?.contains(restored?.startContainer ?? null)).toBe(
+        true,
+      );
+      clearSelection();
+    });
+
     it("refuses a code block on a phrasing-only region host", () => {
       const el = document.createElement("p");
       el.textContent = "host text";
