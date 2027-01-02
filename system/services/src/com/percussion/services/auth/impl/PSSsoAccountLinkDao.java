@@ -289,10 +289,10 @@ public class PSSsoAccountLinkDao implements IPSSsoAccountLinkService {
                         .getSingleResult();
                 if (count != null && count > 0L) {
                   // Links already exist (created in the database before any node imported):
-                  // record the marker so the legacy file is never resurrected over them.
-                  if (valid.isEmpty()) {
-                    return false;
-                  }
+                  // record the marker so the legacy file is never resurrected over them. This
+                  // also holds when the legacy payload has no valid links: there is nothing
+                  // left to import, and leaving the marker unrecorded would keep
+                  // SSO_ACCOUNT_LINKS stuck at pending-import WARN indefinitely (#9966).
                   recordMarker();
                   return true;
                 }
