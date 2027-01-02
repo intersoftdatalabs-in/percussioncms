@@ -197,4 +197,10 @@ public class TestAuthReadinessAdaptor implements IAuthReadinessAdaptor {
     return new MfaActionResult(
         true, "Test stub SSO sessions revoked for " + userName + ".");
   }
+
+  @Override
+  public MfaActionResult revokeAdminUserSsoSession(String userName, String sessionHandle) {
+    return new MfaActionResult(
+        true, "Test stub SSO session revoked for " + userName + ".");
+  }
 }

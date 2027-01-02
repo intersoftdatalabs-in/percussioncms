@@ -949,6 +949,80 @@ class AuthReadinessResourceTest {
   }
 
   @Test
+  void revokeAdminUserSsoSessionDelegatesAndMapsStatuses() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    MfaActionResult ok = new MfaActionResult(true, "Revoked 1 active SSO session for user alice.");
+    when(adaptor.revokeAdminUserSsoSession("alice", "abcdef012345")).thenReturn(ok);
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertSame(ok, resource.revokeAdminUserSsoSession("alice", "abcdef012345"));
+    verify(adaptor).revokeAdminUserSsoSession("alice", "abcdef012345");
+
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(adaptor)
+        .revokeAdminUserSsoSession("alice", "abcdef012345");
+    assertEquals(
+        428,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAdminUserSsoSession("alice", "abcdef012345"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new SecurityException("Admin role required"))
+        .when(adaptor)
+        .revokeAdminUserSsoSession("alice", "abcdef012345");
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAdminUserSsoSession("alice", "abcdef012345"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("SSO session not found for user alice"))
+        .when(adaptor)
+        .revokeAdminUserSsoSession("alice", "abcdef012345");
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAdminUserSsoSession("alice", "abcdef012345"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("Valid session handle is required"))
+        .when(adaptor)
+        .revokeAdminUserSsoSession("alice", "bad!");
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAdminUserSsoSession("alice", "bad!"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalStateException("Session handle matches multiple sessions"))
+        .when(adaptor)
+        .revokeAdminUserSsoSession("alice", "abcdef012345");
+    assertEquals(
+        409,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAdminUserSsoSession("alice", "abcdef012345"))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().revokeAdminUserSsoSession("alice", "abcdef012345"))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
   void revokeAllAdminUserSsoSessionsMapsPendingLoginCancellationFailureToRetryable409() {
     // #9751: the adaptor surfaces a failed pending-login-tx cancellation as
     // IllegalStateException; the resource must answer a retryable 409, never a 200 success.

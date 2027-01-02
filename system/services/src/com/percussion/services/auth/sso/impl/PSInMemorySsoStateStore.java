@@ -222,6 +222,38 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
   }
 
   @Override
+  public synchronized SessionRegistrationRemovalOutcome removeSessionRegistrationByHandle(
+      String userName, String registrationIdHashPrefix, long nowMs) {
+    String user = StringUtils.trimToNull(userName);
+    String handle = IPSSsoStateStore.normalizeRegistrationHandle(registrationIdHashPrefix);
+    if (user == null || handle == null) {
+      return SessionRegistrationRemovalOutcome.NOT_FOUND;
+    }
+    pruneSessionRegistrations(nowMs);
+    List<String> matches = new ArrayList<>();
+    for (Map.Entry<String, SessionRegistration> entry : sessionRegistrations.entrySet()) {
+      SessionRegistration row = entry.getValue();
+      if (row.userName() == null || !user.equalsIgnoreCase(row.userName())) {
+        continue;
+      }
+      if (row.expiresAtEpochMs() <= nowMs) {
+        continue;
+      }
+      if (entry.getKey().startsWith(handle)) {
+        matches.add(entry.getKey());
+      }
+    }
+    if (matches.isEmpty()) {
+      return SessionRegistrationRemovalOutcome.NOT_FOUND;
+    }
+    if (matches.size() > 1) {
+      return SessionRegistrationRemovalOutcome.AMBIGUOUS;
+    }
+    sessionRegistrations.remove(matches.get(0));
+    return SessionRegistrationRemovalOutcome.REMOVED;
+  }
+
+  @Override
   public synchronized List<RegisteredSessionUser> findSessionRegistrations(
       SessionProtocol protocol, String providerId, String subject, String sessionKey) {
     List<RegisteredSessionUser> matches = new ArrayList<>();

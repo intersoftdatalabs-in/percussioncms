@@ -261,6 +261,47 @@ class PSSsoOidcSessionRegistryTest {
   }
 
   @Test
+  void terminateSessionByHandleInvalidatesOnlyTheMatchingLocalSession() {
+    // #9951 single-session revocation: only the session whose registration-id hash matches the
+    // opaque handle ends; its sibling session for the same user and another user's session stay.
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    MockHttpSession alice1 = new MockHttpSession();
+    MockHttpSession alice2 = new MockHttpSession();
+    MockHttpSession bob = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(alice1, "corp", "sub-a1", "sid-a1", "Alice");
+    PSSsoOidcSessionRegistry.register(alice2, "corp", "sub-a2", "sid-a2", "alice");
+    PSSsoOidcSessionRegistry.register(bob, "corp", "sub-b", "sid-b", "bob");
+    long now = System.currentTimeMillis();
+    var aliceRows = shared.findSessionRegistrationsByUser("alice", now);
+    assertEquals(2, aliceRows.size());
+
+    // The row registered second (alice2) exposes the handle used to revoke it.
+    String alice2Handle = aliceRows.get(1).registrationIdHashPrefix();
+    assertEquals(
+        1,
+        PSSsoOidcSessionRegistry.terminateSessionByHandle(
+            "ALICE", alice2Handle.toUpperCase()));
+
+    assertTrue(alice2.isInvalid());
+    assertFalse(alice1.isInvalid(), "sibling session for the same user must stay live");
+    assertFalse(bob.isInvalid());
+    assertEquals(2, shared.sessionRegistrationCount());
+    assertEquals(1, PSSsoOidcSessionRegistry.findMatching("corp", null, "sid-a1").size());
+    assertTrue(PSSsoOidcSessionRegistry.findMatching("corp", null, "sid-a2").isEmpty());
+
+    // Wrong owner, already-terminated handle, and invalid handles are no-ops.
+    assertEquals(
+        0,
+        PSSsoOidcSessionRegistry.terminateSessionByHandle(
+            "bob", aliceRows.get(0).registrationIdHashPrefix()));
+    assertFalse(alice1.isInvalid());
+    assertEquals(0, PSSsoOidcSessionRegistry.terminateSessionByHandle("alice", alice2Handle));
+    assertEquals(0, PSSsoOidcSessionRegistry.terminateSessionByHandle("alice", "not-hex!"));
+    assertEquals(0, PSSsoOidcSessionRegistry.terminateSessionByHandle("  ", alice2Handle));
+  }
+
+  @Test
   void accountScopedForceSignOutRevocationBlocksInFlightSignInWithoutRegistration() {
     IPSSsoStateStore shared = new PSInMemorySsoStateStore();
     PSSsoOidcSessionRegistry.setStateStoreForTest(shared);

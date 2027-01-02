@@ -366,6 +366,49 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
   }
 
   @Override
+  public SessionRegistrationRemovalOutcome removeSessionRegistrationByHandle(
+      String userName, String registrationIdHashPrefix, long nowMs) {
+    String user = StringUtils.trimToNull(userName);
+    String handle = IPSSsoStateStore.normalizeRegistrationHandle(registrationIdHashPrefix);
+    if (user == null || handle == null) {
+      return SessionRegistrationRemovalOutcome.NOT_FOUND;
+    }
+    requireReady();
+    Date now = new Date(nowMs);
+    SessionRegistrationRemovalOutcome outcome =
+        writeTransactionTemplate.execute(
+            status -> {
+              // Expired rows are dead registrations, not live sessions: prune first so the
+              // lookup never selects (or counts) a row the caller can no longer see.
+              deleteExpiredSessionRegistrations(now);
+              // Handle is validated hex, so a plain LIKE prefix cannot carry SQL wildcards; the
+              // cap at two rows is enough to distinguish REMOVED from AMBIGUOUS.
+              List<PSSsoSessionRegistration> rows =
+                  entityManager
+                      .createQuery(
+                          "SELECT r FROM PSSsoSessionRegistration r WHERE LOWER(r.userName) = :user"
+                              + " AND r.expiresAt > :now"
+                              + " AND r.registrationIdHash LIKE :prefix",
+                          PSSsoSessionRegistration.class)
+                      .setParameter("user", user.toLowerCase(Locale.ROOT))
+                      .setParameter("now", now)
+                      .setParameter("prefix", handle + "%")
+                      .setMaxResults(2)
+                      .getResultList();
+              if (rows.isEmpty()) {
+                return SessionRegistrationRemovalOutcome.NOT_FOUND;
+              }
+              if (rows.size() > 1) {
+                return SessionRegistrationRemovalOutcome.AMBIGUOUS;
+              }
+              entityManager.remove(rows.get(0));
+              entityManager.flush();
+              return SessionRegistrationRemovalOutcome.REMOVED;
+            });
+    return outcome == null ? SessionRegistrationRemovalOutcome.NOT_FOUND : outcome;
+  }
+
+  @Override
   public List<RegisteredSessionUser> findSessionRegistrations(
       SessionProtocol protocol, String providerId, String subject, String sessionKey) {
     String provider = StringUtils.trimToNull(providerId);

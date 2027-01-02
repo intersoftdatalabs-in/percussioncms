@@ -44,6 +44,7 @@ vi.mock("../../../main/ts/api/auth/authReadinessApi", async () => {
     fetchAdminUserSsoLinks: vi.fn(),
     fetchAdminUserSsoSessions: vi.fn(),
     revokeAllAdminUserSsoSessions: vi.fn(),
+    revokeAdminUserSsoSession: vi.fn(),
     revokeAdminUserPasskey: vi.fn(),
     resetAdminUserTotp: vi.fn(),
     revokeAdminUserTrustedDevice: vi.fn(),
@@ -2058,5 +2059,167 @@ describe("AuthReadinessPanel", () => {
       expect(api.revokeAllAdminUserSsoSessions).toHaveBeenCalledTimes(2);
     });
     expect(api.revokeAllAdminUserSsoSessions).toHaveBeenLastCalledWith("alice");
+  });
+
+  it("revokes one SSO session after inline confirmation without signing out all (#9951)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue({
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+    vi.mocked(api.fetchAdminUserSsoSessions)
+      .mockResolvedValueOnce([
+        {
+          protocol: "OIDC",
+          providerId: "corp",
+          registrationIdHashPrefix: "0123abcdef45",
+          createdAtEpochMs: 1767225600000,
+          expiresAtEpochMs: 1767312000000,
+        },
+        {
+          protocol: "SAML",
+          providerId: "corp-saml",
+          registrationIdHashPrefix: "6789abcdef01",
+          createdAtEpochMs: 1767225660000,
+          expiresAtEpochMs: 1767312060000,
+        },
+      ])
+      .mockResolvedValue([
+        {
+          protocol: "OIDC",
+          providerId: "corp",
+          registrationIdHashPrefix: "0123abcdef45",
+          createdAtEpochMs: 1767225600000,
+          expiresAtEpochMs: 1767312000000,
+        },
+      ]);
+    vi.mocked(api.revokeAdminUserSsoSession).mockResolvedValue({
+      success: true,
+      message: "Revoked 1 active SSO session for user alice.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-session-row-1")).toBeDefined();
+    });
+
+    // Per-row revoke is confirmation-gated: first click only arms the confirmation.
+    fireEvent.click(screen.getByTestId("auth-factor-sso-session-revoke-1"));
+    expect(api.revokeAdminUserSsoSession).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("auth-factor-sso-session-confirm-text-1").textContent,
+    ).toMatch(/Other sessions for this user stay signed in/i);
+
+    // Cancel leaves both rows and calls nothing.
+    fireEvent.click(screen.getByTestId("auth-factor-sso-session-revoke-cancel-1"));
+    expect(api.revokeAdminUserSsoSession).not.toHaveBeenCalled();
+    expect(screen.getByTestId("auth-factor-sso-session-row-1")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("auth-factor-sso-session-revoke-1"));
+    fireEvent.click(
+      screen.getByTestId("auth-factor-sso-session-revoke-confirm-1"),
+    );
+    await waitFor(() => {
+      expect(api.revokeAdminUserSsoSession).toHaveBeenCalledWith(
+        "alice",
+        "6789abcdef01",
+      );
+    });
+    // Never the account-wide sign-out-all path.
+    expect(api.revokeAllAdminUserSsoSessions).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-status").textContent).toContain(
+        "Revoked 1 active SSO session for user alice.",
+      );
+    });
+    // The sibling session remains listed after the refresh.
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-session-row-0")).toBeDefined();
+      expect(screen.queryByTestId("auth-factor-sso-session-row-1")).toBeNull();
+    });
+  });
+
+  it("prompts inline step-up before retrying a single-session revoke (#9951)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue({
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+    vi.mocked(api.fetchAdminUserSsoSessions).mockResolvedValue([
+      {
+        protocol: "OIDC",
+        providerId: "corp",
+        registrationIdHashPrefix: "0123abcdef45",
+        createdAtEpochMs: 1767225600000,
+        expiresAtEpochMs: 1767312000000,
+      },
+    ]);
+    vi.mocked(api.revokeAdminUserSsoSession)
+      .mockRejectedValueOnce(new StepUpRequiredError())
+      .mockResolvedValueOnce({
+        success: true,
+        message: "Revoked 1 active SSO session for user alice.",
+      });
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({
+      userName: "admin1",
+      mfaMode: "optional",
+      mfaRequired: true,
+      totpEnabled: false,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 10,
+      canDisableTotp: false,
+      stepUpActive: false,
+      stepUpExpiresAt: null,
+    } as never);
+    vi.mocked(mfaApi.verifyMfaStepUp).mockResolvedValue({
+      verified: true,
+      expiresAtEpochMs: 1795065000000,
+      message: "Step-up verification succeeded.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-session-row-0")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-sso-session-revoke-0"));
+    fireEvent.click(
+      screen.getByTestId("auth-factor-sso-session-revoke-confirm-0"),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-stepup-input")).toBeDefined();
+    });
+    fireEvent.change(screen.getByTestId("auth-factor-stepup-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-stepup-submit"));
+    await waitFor(() => {
+      expect(api.revokeAdminUserSsoSession).toHaveBeenCalledTimes(2);
+    });
+    expect(api.revokeAdminUserSsoSession).toHaveBeenLastCalledWith(
+      "alice",
+      "0123abcdef45",
+    );
   });
 });

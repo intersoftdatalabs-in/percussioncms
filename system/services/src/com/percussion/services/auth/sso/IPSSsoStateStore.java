@@ -303,6 +303,42 @@ public interface IPSSsoStateStore {
   /** Removes one session registration by its caller-generated id (no-op when absent). */
   void removeSessionRegistration(String registrationId);
 
+  /** Outcome of removing one live session registration by its opaque handle (#9951). */
+  enum SessionRegistrationRemovalOutcome {
+    /** Exactly one live registration owned by the requested user matched and was removed. */
+    REMOVED,
+    /**
+     * No live registration owned by the requested user matched (absent, expired, invalid handle,
+     * or a row owned by another user).
+     */
+    NOT_FOUND,
+    /**
+     * More than one live registration owned by the requested user matched the handle; nothing
+     * was removed. In practice handles are 48-bit hash prefixes, so this means a truncated
+     * handle or an astronomically unlikely collision: refresh the list and retry.
+     */
+    AMBIGUOUS
+  }
+
+  /**
+   * Removes exactly one live (unexpired as of {@code nowMs}) session registration owned by {@code
+   * userName}, selected by its opaque handle (#9951) — the {@link #registrationIdHashPrefix}
+   * exposed by session listings, matched as a case-insensitive hex prefix of the registration-id
+   * hash. Matching is scoped to the owner (case-insensitively on the trimmed user name), so a
+   * handle owned by another user is indistinguishable from an unknown handle, and the raw
+   * registration id never crosses this boundary.
+   *
+   * <p>Unlike the bulk removals, this records no revocation tombstone and never bumps {@code
+   * SESSION_VERSION}: single-session revocation ends only the selected session and leaves sibling
+   * sessions (including in-flight sign-ins for the same account) unaffected.
+   *
+   * @return {@code REMOVED} when exactly one live row was removed; {@code NOT_FOUND} for a blank
+   *     user, an invalid handle, an expired row, or a row owned by another user; {@code AMBIGUOUS}
+   *     when more than one live row matched (nothing was removed)
+   */
+  SessionRegistrationRemovalOutcome removeSessionRegistrationByHandle(
+      String userName, String registrationIdHashPrefix, long nowMs);
+
   /**
    * Finds registrations matching a verified logout identity, mirroring the session-matching
    * predicate: provider must match and at least one of subject/sessionKey must be supplied;
@@ -588,6 +624,30 @@ public interface IPSSsoStateStore {
       return null;
     }
     return hash.substring(0, Math.min(REGISTRATION_ID_HASH_PREFIX_LENGTH, hash.length()));
+  }
+
+  /**
+   * Normalizes one opaque registration-id handle for prefix matching (#9951): the trimmed,
+   * lower-cased hex prefix, or {@code null} when the handle is not a syntactically valid hex
+   * string of 1–64 characters. Rejecting non-hex input keeps user-supplied handles from ever
+   * reaching a SQL {@code LIKE} pattern as wildcards.
+   */
+  static String normalizeRegistrationHandle(String handle) {
+    if (handle == null) {
+      return null;
+    }
+    String trimmed = handle.trim().toLowerCase(Locale.ROOT);
+    if (trimmed.isEmpty() || trimmed.length() > 64) {
+      return null;
+    }
+    for (int i = 0; i < trimmed.length(); i++) {
+      char c = trimmed.charAt(i);
+      boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      if (!hex) {
+        return null;
+      }
+    }
+    return trimmed;
   }
 
   /** Constant-time equality for digests/tokens; {@code null} never matches. */

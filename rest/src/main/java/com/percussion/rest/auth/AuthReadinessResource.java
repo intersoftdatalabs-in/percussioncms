@@ -740,6 +740,57 @@ public class AuthReadinessResource {
     }
   }
 
+  @DELETE
+  @Path("/users/{userName}/sessions/{sessionHandle}")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Revoke one active SSO session for one user (#9951)",
+      description =
+          "Admin-only single-session revocation: removes exactly the target user's live SSO"
+              + " session registration selected by its opaque registration-hash prefix and"
+              + " terminates the matching session on this node. Sibling sessions stay signed in."
+              + " Requires the Admin role, refuses the acting administrator's own account and"
+              + " system service accounts, enforces recent step-up MFA when the administrator is"
+              + " enrolled (HTTP 428), emits a structured SSO audit event, and answers HTTP 404"
+              + " when the handle is unknown or owned by another user.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "SSO session revoked",
+            content = @Content(schema = @Schema(implementation = MfaActionResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid user name or session handle"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(
+            responseCode = "404",
+            description = "Target user not found, or no live session with that handle for them"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "SSO session store unavailable or ambiguous session handle"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public MfaActionResult revokeAdminUserSsoSession(
+      @PathParam("userName") String userName, @PathParam("sessionHandle") String sessionHandle) {
+    try {
+      return requireAdaptor().revokeAdminUserSsoSession(userName, sessionHandle);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.CONFLICT);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to revoke admin user SSO session", e);
+      throw new WebApplicationException("Failed to revoke user SSO session", e, 500);
+    }
+  }
+
   private static boolean isNotFound(IllegalArgumentException e) {
     String msg = e.getMessage();
     return msg != null && msg.toLowerCase(java.util.Locale.ROOT).contains("not found");

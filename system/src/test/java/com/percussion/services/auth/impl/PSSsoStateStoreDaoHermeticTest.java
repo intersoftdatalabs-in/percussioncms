@@ -36,6 +36,7 @@ import jakarta.persistence.EntityManagerFactory;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
@@ -543,6 +544,110 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
         newNode()
             .isAccountSessionRevoked(
                 IPSSsoStateStore.SessionProtocol.OIDC, "other9657", NOW, NOW + 3_000L));
+  }
+
+  @Test
+  public void singleSessionHandleRemovalIsScopedToOwnerAndReportsNotFoundAcrossNodes() {
+    // #9951: single-session revocation removes exactly one live row owned by the user by its
+    // opaque registration-id hash handle; expired, other-user, and invalid handles are NOT_FOUND.
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String alice = "handleuser9951-" + UUID.randomUUID().toString().substring(0, 8);
+    String bob = "handlebob9951-" + UUID.randomUUID().toString().substring(0, 8);
+    String regOne = "reg-h1-" + UUID.randomUUID();
+    String regTwo = "reg-h2-" + UUID.randomUUID();
+    String regBob = "reg-hbob-" + UUID.randomUUID();
+    nodeA.recordSessionRegistration(
+        regOne, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-1", alice, NOW,
+        expiry);
+    nodeA.recordSessionRegistration(
+        regTwo, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-2", alice, NOW + 1L,
+        expiry);
+    nodeA.recordSessionRegistration(
+        regBob, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-bob", "sid-9", bob, NOW,
+        expiry);
+
+    String handleOne = IPSSsoStateStore.sha256Hex(regOne).substring(0, 12);
+    // Another user's handle under alice: NOT_FOUND, nothing removed.
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        nodeB.removeSessionRegistrationByHandle(
+            alice, IPSSsoStateStore.sha256Hex(regBob).substring(0, 12), NOW + 2_000L));
+    assertEquals(1, nodeA.findSessionRegistrationsByUser(bob, NOW + 2_000L).size());
+    // Invalid handles never reach the query as LIKE wildcards.
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        nodeB.removeSessionRegistrationByHandle(alice, "%", NOW + 2_000L));
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        nodeB.removeSessionRegistrationByHandle("  ", handleOne, NOW + 2_000L));
+
+    // Case-insensitive owner + upper-case handle on another node: exactly one row removed.
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.REMOVED,
+        nodeB.removeSessionRegistrationByHandle(
+            alice.toUpperCase(Locale.ROOT), handleOne.toUpperCase(Locale.ROOT), NOW + 2_000L));
+    var remaining = nodeA.findSessionRegistrationsByUser(alice, NOW + 2_000L);
+    assertEquals(1, remaining.size());
+    assertEquals(
+        IPSSsoStateStore.sha256Hex(regTwo).substring(0, 12),
+        remaining.get(0).registrationIdHashPrefix());
+    assertEquals(1, nodeA.findSessionRegistrationsByUser(bob, NOW + 2_000L).size());
+    // No tombstone/account revocation recorded: sibling sign-ins remain unaffected.
+    assertFalse(
+        nodeA.isAccountSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, alice, NOW, NOW + 2_000L));
+    // Repeating the removal is NOT_FOUND.
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        nodeB.removeSessionRegistrationByHandle(alice, handleOne, NOW + 2_000L));
+    // Expired rows are pruned, never reported as REMOVED.
+    String regDead = "reg-hdead-" + UUID.randomUUID();
+    nodeA.recordSessionRegistration(
+        regDead, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-dead", "sid-dead", alice,
+        NOW, NOW + 1_000L);
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        nodeB.removeSessionRegistrationByHandle(
+            alice, IPSSsoStateStore.sha256Hex(regDead).substring(0, 12), NOW + 5_000L));
+  }
+
+  @Test
+  public void singleSessionHandleRemovalReportsAmbiguousSharedPrefix() {
+    // Two live rows sharing one hex character: a 1-char handle matches both -> AMBIGUOUS with
+    // nothing removed; the 12-char handle exposed in listings disambiguates.
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String user = "handleamb9951-" + UUID.randomUUID().toString().substring(0, 8);
+    String firstId = "reg-amb-a-" + UUID.randomUUID();
+    char shared = IPSSsoStateStore.sha256Hex(firstId).charAt(0);
+    String secondId = null;
+    for (int i = 0; i < 10_000 && secondId == null; i++) {
+      String candidate = "reg-amb-b-" + i + "-" + UUID.randomUUID();
+      if (IPSSsoStateStore.sha256Hex(candidate).charAt(0) == shared) {
+        secondId = candidate;
+      }
+    }
+    assertNotNull(secondId, "could not find a colliding first hex character");
+    nodeA.recordSessionRegistration(
+        firstId, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-1", user, NOW,
+        expiry);
+    nodeA.recordSessionRegistration(
+        secondId, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-2", user, NOW + 1L,
+        expiry);
+
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.AMBIGUOUS,
+        nodeB.removeSessionRegistrationByHandle(user, String.valueOf(shared), NOW + 2_000L));
+    assertEquals(2, nodeA.findSessionRegistrationsByUser(user, NOW + 2_000L).size());
+
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.REMOVED,
+        nodeB.removeSessionRegistrationByHandle(
+            user, IPSSsoStateStore.sha256Hex(firstId).substring(0, 12), NOW + 2_000L));
+    assertEquals(1, nodeA.findSessionRegistrationsByUser(user, NOW + 2_000L).size());
   }
 
   @Test

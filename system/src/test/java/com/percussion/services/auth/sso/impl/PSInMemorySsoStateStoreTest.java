@@ -19,6 +19,7 @@ package com.percussion.services.auth.sso.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -477,6 +478,100 @@ class PSInMemorySsoStateStoreTest {
     assertTrue(store.isAccountSessionRevoked(OIDC, "caseuser", NOW, NOW + 3_000L));
     assertTrue(store.isAccountSessionRevoked(SAML, "CaseUser", NOW, NOW + 3_000L));
     assertFalse(store.isAccountSessionRevoked(OIDC, "otheruser", NOW, NOW + 3_000L));
+  }
+
+  @Test
+  void removeSessionRegistrationByHandleRemovesExactlyOneOwnedLiveRow() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    store.recordSessionRegistration("reg-one", OIDC, "corp", "sub-1", "sid-1", "Alice", NOW, expiry);
+    store.recordSessionRegistration(
+        "reg-two", OIDC, "corp", "sub-1", "sid-2", "alice", NOW + 1L, expiry);
+    store.recordSessionRegistration("reg-bob", OIDC, "corp", "sub-bob", "sid-9", "bob", NOW, expiry);
+
+    String handle = IPSSsoStateStore.sha256Hex("reg-one").substring(0, 12);
+    // Case-insensitive handle and owner match; only the selected row is removed.
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.REMOVED,
+        store.removeSessionRegistrationByHandle(" ALICE ", handle.toUpperCase(), NOW + 2_000L));
+    var remaining = store.findSessionRegistrationsByUser("alice", NOW + 2_000L);
+    assertEquals(1, remaining.size());
+    assertEquals(
+        IPSSsoStateStore.sha256Hex("reg-two").substring(0, 12),
+        remaining.get(0).registrationIdHashPrefix());
+    // Single-session revocation records no tombstone and no account-scoped revocation, so
+    // sibling sessions and in-flight sign-ins are unaffected (unlike revoke-all).
+    assertFalse(store.isAccountSessionRevoked(OIDC, "alice", NOW, NOW + 2_000L));
+    assertFalse(store.isSessionRevoked(OIDC, "corp", "sub-1", "sid-1", NOW, NOW + 2_000L));
+
+    // Already removed: NOT_FOUND.
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        store.removeSessionRegistrationByHandle("alice", handle, NOW + 2_000L));
+    // Another user's handle: NOT_FOUND and bob's row is untouched.
+    String bobHandle = IPSSsoStateStore.sha256Hex("reg-bob").substring(0, 12);
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        store.removeSessionRegistrationByHandle("alice", bobHandle, NOW + 2_000L));
+    assertEquals(1, store.findSessionRegistrationsByUser("bob", NOW + 2_000L).size());
+    // Invalid/blank handles and blank users never match.
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        store.removeSessionRegistrationByHandle("alice", "not-hex!", NOW + 2_000L));
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        store.removeSessionRegistrationByHandle("alice", "%", NOW + 2_000L));
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        store.removeSessionRegistrationByHandle("  ", handle, NOW + 2_000L));
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        store.removeSessionRegistrationByHandle("alice", null, NOW + 2_000L));
+
+    // Expired rows are dead registrations and are never reported as removed.
+    IPSSsoStateStore expiring = new PSInMemorySsoStateStore();
+    expiring.recordSessionRegistration(
+        "reg-expired", OIDC, "corp", "sub-e", "sid-e", "alice", NOW, NOW + 1_000L);
+    String expiredHandle = IPSSsoStateStore.sha256Hex("reg-expired").substring(0, 12);
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.NOT_FOUND,
+        expiring.removeSessionRegistrationByHandle("alice", expiredHandle, NOW + 2_000L));
+  }
+
+  @Test
+  void removeSessionRegistrationByHandleReportsAmbiguousPrefixWithoutRemovingAnything() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    // Find two distinct registration ids whose SHA-256 shares a first hex character, so a
+    // 1-character handle matches both rows (truncated-handle ambiguity).
+    String firstId = "reg-amb-a";
+    char shared = IPSSsoStateStore.sha256Hex(firstId).charAt(0);
+    String secondId = null;
+    for (int i = 0; i < 10_000 && secondId == null; i++) {
+      String candidate = "reg-amb-b-" + i;
+      if (IPSSsoStateStore.sha256Hex(candidate).charAt(0) == shared) {
+        secondId = candidate;
+      }
+    }
+    assertNotNull(secondId, "could not find a colliding first hex character");
+    store.recordSessionRegistration(firstId, OIDC, "corp", "sub-1", "sid-1", "alice", NOW, expiry);
+    store.recordSessionRegistration(
+        secondId, OIDC, "corp", "sub-1", "sid-2", "alice", NOW + 1L, expiry);
+
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.AMBIGUOUS,
+        store.removeSessionRegistrationByHandle(
+            "alice", String.valueOf(shared), NOW + 2_000L));
+    assertEquals(2, store.findSessionRegistrationsByUser("alice", NOW + 2_000L).size());
+
+    // The 12-char handle exposed in listings disambiguates and removes exactly one row.
+    assertEquals(
+        IPSSsoStateStore.SessionRegistrationRemovalOutcome.REMOVED,
+        store.removeSessionRegistrationByHandle(
+            "alice",
+            IPSSsoStateStore.sha256Hex(firstId).substring(0, 12),
+            NOW + 2_000L));
+    assertEquals(1, store.findSessionRegistrationsByUser("alice", NOW + 2_000L).size());
   }
 
   @Test

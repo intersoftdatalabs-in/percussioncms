@@ -418,6 +418,53 @@ public class AuthMfaAdaptor implements IAuthMfaAdaptor {
     return new MfaActionResult(true, "Signed out " + what + " everywhere.");
   }
 
+  @Override
+  public MfaActionResult revokeMySsoSession(String sessionHandle) {
+    String handle = SsoSessionRevocationSequence.requireValidSessionHandle(sessionHandle);
+    PSCurrentUser current = loadCurrentUser();
+    String userName = current.getName();
+    // Enrolled users must verify recently; unenrolled users are not blocked (matches the
+    // self-service step-up contract: HTTP 428 when the step-up window has lapsed).
+    mfaService.requireStepUpIfEnrolled(userName, sessionSupplier.get());
+    IPSSsoStateStore store = resolveSsoStateStore();
+    if (store == null) {
+      throw new IllegalStateException("SSO session store is unavailable");
+    }
+    // Single-session revocation removes only the selected registration (scoped to the caller) and
+    // terminates only the matching local session — sibling sessions stay live, no tombstone is
+    // recorded, and SESSION_VERSION is deliberately not bumped.
+    SsoSessionRevocationSequence.SessionOutcome outcome =
+        SsoSessionRevocationSequence.revokeSingle(userName, handle, store);
+    return switch (outcome.storeOutcome()) {
+      case REMOVED -> {
+        auditSelfServiceSsoSessionRevoked(userName, outcome.localSessionsTerminated());
+        yield new MfaActionResult(true, "SSO session revoked.");
+      }
+      case AMBIGUOUS ->
+          throw new IllegalStateException(
+              "Session handle matches multiple sessions; refresh the session list and retry.");
+      case NOT_FOUND ->
+          throw new IllegalArgumentException("SSO session not found for the current user.");
+    };
+  }
+
+  private static void auditSelfServiceSsoSessionRevoked(
+      String userName, int localSessionsTerminated) {
+    try {
+      // Counts only: never the handle, provider, subject, or session-key material (#9951).
+      PSSystemAuditLogger.ssoEvent(
+          SsoAuditErrorCodes.SESSIONS_REVOKED,
+          userName,
+          userName,
+          "selfService=true singleSession=true registrationsRemoved=1"
+              + " localSessionsTerminated="
+              + localSessionsTerminated);
+    } catch (RuntimeException ex) {
+      log.debug(
+          "Audit emission skipped for self-service SSO session revoked: {}", ex.getMessage());
+    }
+  }
+
   private boolean hasEnrolledPasskey(String userName) {
     try {
       var passkeys = mfaService.listProfilePasskeys(userName);

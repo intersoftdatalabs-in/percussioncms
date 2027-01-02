@@ -30,6 +30,7 @@ import {
   resetAdminUserTotp,
   revokeAdminUserPasskey,
   revokeAdminUserTrustedDevice,
+  revokeAdminUserSsoSession,
   revokeAllAdminUserSsoSessions,
   revokeAllAdminUserTrustedDevices,
   sendAuthMailTest,
@@ -167,6 +168,9 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
   const [confirmSignOutAllSessions, setConfirmSignOutAllSessions] = useState<
     string | null
   >(null);
+  const [confirmRevokeSession, setConfirmRevokeSession] = useState<
+    { userName: string; handle: string } | null
+  >(null);
   const [factorBusy, setFactorBusy] = useState<string | null>(null);
   const [factorStepUpAction, setFactorStepUpAction] = useState<
     | { type: "revoke"; userName: string; passkeyId: string }
@@ -182,6 +186,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
       }
     | { type: "unlinkSso"; userName: string; providerId: string; subject: string }
     | { type: "revokeAllSsoSessions"; userName: string }
+    | { type: "revokeSsoSession"; userName: string; sessionHandle: string }
     | null
   >(null);
   const [adminPasskeyAvailable, setAdminPasskeyAvailable] = useState<boolean>(false);
@@ -372,6 +377,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     setSsoSessions([]);
     setSsoSessionsError(null);
     setConfirmSignOutAllSessions(null);
+    setConfirmRevokeSession(null);
     setFactorStepUpAction(null);
     setPolicy(null);
     setPolicyDraftError(null);
@@ -739,6 +745,42 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     }
   };
 
+  const executeRevokeSsoSession = async (
+    targetUserName: string,
+    sessionHandle: string,
+  ): Promise<void> => {
+    const target = targetUserName.trim();
+    if (!target || !sessionHandle) {
+      return;
+    }
+    setFactorBusy(`sso-session:${sessionHandle}`);
+    setFactorError(null);
+    setFactorStatus(null);
+    setSsoSessionsError(null);
+    try {
+      const res = await revokeAdminUserSsoSession(target, sessionHandle);
+      setConfirmRevokeSession(null);
+      await refreshFactorsAfterMutation();
+      setFactorStatus(res);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
+        setConfirmRevokeSession(null);
+        setFactorStepUpAction({
+          type: "revokeSsoSession",
+          userName: target,
+          sessionHandle,
+        });
+      } else {
+        setSsoSessionsError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setFactorBusy(null);
+    }
+  };
+
   const onFactorStepUpVerified = async (): Promise<void> => {
     const action = factorStepUpAction;
     setFactorStepUpAction(null);
@@ -763,6 +805,8 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
       await executeUnlinkSsoLink(action.userName, action.providerId, action.subject);
     } else if (action?.type === "revokeAllSsoSessions") {
       await executeRevokeAllSsoSessions(action.userName);
+    } else if (action?.type === "revokeSsoSession") {
+      await executeRevokeSsoSession(action.userName, action.sessionHandle);
     }
   };
 
@@ -1836,26 +1880,98 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                   </p>
                 ) : (
                   <div data-testid="auth-factor-sso-sessions-list">
-                    {ssoSessions.map((session, idx) => (
-                      <p
-                        key={`${session.providerId}|${session.protocol}|${session.registrationIdHashPrefix ?? ""}|${idx}`}
-                        data-testid={`auth-factor-sso-session-row-${idx}`}
-                        style={{ margin: "0 0 6px", fontSize: 13 }}
-                      >
-                        <strong>{session.providerId}</strong>
-                        {session.protocol ? ` · ${session.protocol}` : ""} ·{" "}
-                        {message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED)}:{" "}
-                        {formatSsoLinkedAt(session.createdAtEpochMs)} ·{" "}
-                        {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_EXPIRES, [
-                          formatSsoLinkedAt(session.expiresAtEpochMs),
-                        ])}
-                        {session.registrationIdHashPrefix
-                          ? ` · ${message(ADMIN_MSG.AUTH_FACTOR_SSO_SESSION_REF, [
-                              session.registrationIdHashPrefix,
-                            ])}`
-                          : ""}
-                      </p>
-                    ))}
+                    {ssoSessions.map((session, idx) => {
+                      const handle = session.registrationIdHashPrefix ?? "";
+                      const busy = factorBusy === `sso-session:${handle}`;
+                      const confirming =
+                        !!handle &&
+                        confirmRevokeSession?.userName === factors.userName &&
+                        confirmRevokeSession.handle === handle;
+                      return (
+                        <div
+                          key={`${session.providerId}|${session.protocol}|${session.registrationIdHashPrefix ?? ""}|${idx}`}
+                          data-testid={`auth-factor-sso-session-row-${idx}`}
+                          style={{ margin: "0 0 8px", fontSize: 13 }}
+                        >
+                          <p style={{ margin: "0 0 4px" }}>
+                            <strong>{session.providerId}</strong>
+                            {session.protocol ? ` · ${session.protocol}` : ""} ·{" "}
+                            {message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED)}:{" "}
+                            {formatSsoLinkedAt(session.createdAtEpochMs)} ·{" "}
+                            {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_EXPIRES, [
+                              formatSsoLinkedAt(session.expiresAtEpochMs),
+                            ])}
+                            {session.registrationIdHashPrefix
+                              ? ` · ${message(ADMIN_MSG.AUTH_FACTOR_SSO_SESSION_REF, [
+                                  session.registrationIdHashPrefix,
+                                ])}`
+                              : ""}
+                          </p>
+                          {handle ? (
+                            confirming ? (
+                              <span
+                                style={{
+                                  display: "inline-flex",
+                                  gap: 6,
+                                  flexWrap: "wrap",
+                                  alignItems: "center",
+                                }}
+                              >
+                                <span
+                                  data-testid={`auth-factor-sso-session-confirm-text-${idx}`}
+                                  style={{ fontSize: 12, color: "#64748b" }}
+                                >
+                                  {message(
+                                    ADMIN_MSG.AUTH_FACTOR_SSO_SESSION_CONFIRM_PROMPT,
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void executeRevokeSsoSession(factors.userName, handle)
+                                  }
+                                  data-testid={`auth-factor-sso-session-revoke-confirm-${idx}`}
+                                  style={dangerButtonStyle}
+                                >
+                                  {busy
+                                    ? message(ADMIN_MSG.AUTH_FACTOR_BUSY_REVOKE)
+                                    : message(
+                                        ADMIN_MSG.AUTH_FACTOR_SSO_SESSION_REVOKE_CONFIRM,
+                                      )}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setConfirmRevokeSession(null)}
+                                  data-testid={`auth-factor-sso-session-revoke-cancel-${idx}`}
+                                  style={secondaryButtonStyle}
+                                >
+                                  {message(ADMIN_MSG.AUTH_FACTOR_CANCEL_BTN)}
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setSsoSessionsError(null);
+                                  setConfirmSignOutAllSessions(null);
+                                  setConfirmRevokeSession({
+                                    userName: factors.userName,
+                                    handle,
+                                  });
+                                }}
+                                data-testid={`auth-factor-sso-session-revoke-${idx}`}
+                                style={secondaryButtonStyle}
+                              >
+                                {message(ADMIN_MSG.AUTH_FACTOR_SSO_SESSION_REVOKE_BTN)}
+                              </button>
+                            )
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
                 <div style={{ marginTop: 8 }}>

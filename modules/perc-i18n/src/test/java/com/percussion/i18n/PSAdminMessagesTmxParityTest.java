@@ -140,9 +140,10 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.authreadiness@*} admin active SSO session inspection / force
    * sign-out strings, full 21-locale parity), plus 4 added by #9910
    * ({@code perc.ui.admin.scim@*} SCIM token metadata edit / rotation strings, full 21-locale
-   * parity).
+   * parity), plus 1 added by #9951 ({@code perc.ui.admin.authreadiness@*} admin single-session
+   * SSO revocation confirmation prompt, full 21-locale parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 591;
+  private static final int EXPECTED_TOTAL_COUNT = 592;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";

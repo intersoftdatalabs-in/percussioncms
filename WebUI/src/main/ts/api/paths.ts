@@ -1315,6 +1315,10 @@ export const PATHS = {
   get AUTH_MFA_SESSIONS_REVOKE_ALL() {
     return `${SERVICES_ROOT}/auth/mfa/sessions/revoke-all`;
   },
+  /** Self-service single-session SSO revocation by opaque registration-hash handle (#9951). */
+  authMfaSession(sessionHandle: string) {
+    return `${SERVICES_ROOT}/auth/mfa/sessions/${encodeURIComponent(sessionHandle)}`;
+  },
   /** Administrator break-glass MFA recovery endpoint (Milestone 5). */
   get AUTH_ADMIN_RECOVERY() {
     return `${SERVICES_ROOT}/auth/admin/recovery`;
@@ -1361,6 +1365,10 @@ export const PATHS = {
   },
   authAdminUserSsoSessionsRevokeAll(userName: string) {
     return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/sessions/revoke-all`;
+  },
+  /** Admin single-session SSO revocation by opaque registration-hash handle (#9951). */
+  authAdminUserSsoSession(userName: string, sessionHandle: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/sessions/${encodeURIComponent(sessionHandle)}`;
   },
   /**
    * SSO identity-provider configurations (#8978, parent #8977 Track A).

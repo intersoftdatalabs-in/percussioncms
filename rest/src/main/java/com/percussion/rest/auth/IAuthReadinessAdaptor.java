@@ -89,4 +89,16 @@ public interface IAuthReadinessAdaptor {
    * success result, so a pending challenge that could not be cancelled is not reported revoked.
    */
   MfaActionResult revokeAllAdminUserSsoSessions(String userName);
+
+  /**
+   * Admin single-session SSO revocation (#9951): removes exactly the target user's live SSO
+   * session registration selected by its opaque registration-id hash handle (the {@code
+   * registrationIdHashPrefix} from the session list) and terminates the matching local session
+   * on this node. Sibling sessions stay live (no {@code SESSION_VERSION} bump, no revocation
+   * tombstone). Requires the Admin role, refuses self-targeting and system service accounts,
+   * enforces recent step-up MFA when the acting administrator is enrolled (HTTP 428), emits a
+   * structured SSO audit event, and throws {@link IllegalArgumentException} (HTTP 404) for an
+   * unknown handle or a handle owned by another user.
+   */
+  MfaActionResult revokeAdminUserSsoSession(String userName, String sessionHandle);
 }
