@@ -57,10 +57,13 @@ public class RolesResourceFindRolesTest {
   }
 
   @Test
-  public void patternIsDecodedAndPassedToAdaptor() throws Exception {
+  public void containerDecodedPatternPassesThroughVerbatim() throws Exception {
+    // JAX-RS delivers @PathParam values already decoded (no @Encoded): the wire form
+    // %25thor%25 arrives here as "%thor%". The resource must pass it to the adaptor unchanged
+    // and must not URL-decode a second time (#9867 review).
     when(adaptor.findRoles(isNull(), eq("%thor%"))).thenReturn(List.of(role("Author")));
 
-    RoleList out = resource.findRoles("%25thor%25");
+    RoleList out = resource.findRoles("%thor%");
 
     assertEquals(1, out.size());
     assertEquals("Author", out.get(0).getName());
@@ -68,20 +71,28 @@ public class RolesResourceFindRolesTest {
   }
 
   @Test
-  public void alreadyDecodedPatternPassesThroughVerbatim() throws Exception {
-    // Container-decoded delivery: the % wildcard arrives bare and URLDecoder would throw
-    // IllegalArgumentException on it; the pattern must reach the adaptor unchanged (#9867 review).
-    when(adaptor.findRoles(isNull(), eq("%thor%"))).thenReturn(List.of(role("Author")));
+  public void percentWildcardFollowedByHexLettersIsNotDoubleDecoded() throws Exception {
+    // Regression (#9894 Erlang BLOCK): wire /roles/list/%25Ad* arrives container-decoded as
+    // "%Ad*", which should match Admin. A second %XX decode would treat "%Ad" as a percent
+    // escape and corrupt the pattern (U+FFFD), returning no matches.
+    when(adaptor.findRoles(isNull(), eq("%Ad*"))).thenReturn(List.of(role("Admin")));
 
-    RoleList out = resource.findRoles("%thor%");
+    RoleList out = resource.findRoles("%Ad*");
 
     assertEquals(1, out.size());
-    verify(adaptor).findRoles(isNull(), eq("%thor%"));
-    assertEquals("%thor%", RolesResource.decodeFindRolesPattern("%thor%"));
-    assertEquals("%thor%", RolesResource.decodeFindRolesPattern("%25thor%25"));
-    // No %XX escape: verbatim, so a literal + is not form-decoded to a space.
-    assertEquals("a+b%", RolesResource.decodeFindRolesPattern("a+b%"));
-    assertEquals("A+B", RolesResource.decodeFindRolesPattern("A+B"));
+    assertEquals("Admin", out.get(0).getName());
+    verify(adaptor).findRoles(isNull(), eq("%Ad*"));
+  }
+
+  @Test
+  public void literalPlusIsNotFormDecodedToSpace() throws Exception {
+    // Path-segment semantics: a literal + stays +, never a space (URLDecoder form semantics).
+    when(adaptor.findRoles(isNull(), eq("a+b%"))).thenReturn(List.of(role("Author")));
+
+    RoleList out = resource.findRoles("a+b%");
+
+    assertEquals(1, out.size());
+    verify(adaptor).findRoles(isNull(), eq("a+b%"));
   }
 
   @Test

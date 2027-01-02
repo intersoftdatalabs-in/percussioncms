@@ -36,7 +36,6 @@ import jakarta.xml.bind.annotation.XmlAccessType;
 import jakarta.xml.bind.annotation.XmlAccessorType;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.io.UnsupportedEncodingException;
-import java.nio.charset.StandardCharsets;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -342,11 +341,11 @@ public class RolesResource {
   /**
    * Find available roles on the system by % wild card pattern.
    *
-   * <p>The {@code pattern} path segment is honored (like {@code UsersResource.findUsers}): it is
-   * URL-decoded and passed to the adaptor, where {@code %} matches any sequence, {@code _} matches
-   * a single character, and matching is case-insensitive. The segment {@code *} is the all-match
-   * alias clients send because Jetty rejects an encoded {@code %25} segment (#9848); {@code *},
-   * {@code %}, and a blank pattern all return the full catalog.
+   * <p>The {@code pattern} path segment is honored (like {@code UsersResource.findUsers}): the
+   * container-decoded value is passed to the adaptor, where {@code %} matches any sequence,
+   * {@code _} matches a single character, and matching is case-insensitive. The segment {@code *}
+   * is the all-match alias clients send because Jetty rejects an encoded {@code %25} segment
+   * (#9848); {@code *}, {@code %}, and a blank pattern all return the full catalog.
    */
   @GET
   @Path("/list/{pattern}")
@@ -372,48 +371,20 @@ public class RolesResource {
           @PathParam("pattern")
           String pattern) {
     try {
-      var decoded = decodeFindRolesPattern(pattern);
+      // JAX-RS delivers @PathParam values already decoded (no @Encoded), so the pattern must be
+      // used verbatim here. Decoding again corrupts valid patterns: the wire form %25Ad* arrives
+      // as "%Ad*", and a second %XX decode would replace "%Ad" with U+FFFD and match nothing.
       var ret =
           requireAdaptor()
               .findRoles(
                   uriInfo != null ? uriInfo.getBaseUri() : null,
-                  normalizeFindRolesPattern(decoded));
+                  normalizeFindRolesPattern(pattern));
       return ret == null ? new RoleList() : new RoleList(ret);
     } catch (BackendException e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       throw new WebApplicationException(e);
     }
-  }
-
-  /**
-   * URL-decodes a pattern segment only when it arrives still encoded ({@code %25thor%25} contains
-   * a {@code %XX} escape). An already-decoded pattern ({@code %thor%}) is returned verbatim:
-   * {@code URLDecoder} would throw {@link IllegalArgumentException} on its bare {@code %} and
-   * would also convert a literal {@code +} to a space (form semantics, wrong for a path segment).
-   * Correct under either container delivery behavior.
-   */
-  static String decodeFindRolesPattern(String pattern) {
-    if (pattern == null || !hasPercentEscape(pattern)) {
-      return pattern;
-    }
-    try {
-      return java.net.URLDecoder.decode(pattern, StandardCharsets.UTF_8);
-    } catch (IllegalArgumentException e) {
-      return pattern;
-    }
-  }
-
-  /** True when the value contains a {@code %} followed by two hex digits. */
-  private static boolean hasPercentEscape(String value) {
-    for (int i = 0; i + 2 < value.length(); i++) {
-      if (value.charAt(i) == '%'
-          && Character.digit(value.charAt(i + 1), 16) >= 0
-          && Character.digit(value.charAt(i + 2), 16) >= 0) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /** {@code *} (all-match alias, #9848) and blank patterns become the {@code %} all-match. */
