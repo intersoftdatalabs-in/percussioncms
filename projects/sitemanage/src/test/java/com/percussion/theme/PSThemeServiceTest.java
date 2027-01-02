@@ -145,6 +145,30 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void createRejectsExistingThemeNameIncludingCaseInsensitiveCollision() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    createTheme(themesRoot, "SourceTheme", "body { color: blue; }");
+
+    var exact =
+        assertThrows(
+            DataServiceSaveException.class, () -> service.create("MyTheme", "SourceTheme"));
+    assertTrue(exact.getMessage().contains("already exists"), exact.getMessage());
+
+    var caseOnly =
+        assertThrows(
+            DataServiceSaveException.class, () -> service.create("mytheme", "SourceTheme"));
+    assertTrue(caseOnly.getMessage().contains("already exists"), caseOnly.getMessage());
+
+    // The existing theme was neither overwritten nor merged with the source,
+    // and no case-variant duplicate directory was created.
+    assertEquals(
+        THEME_CSS, Files.readString(themesRoot.resolve("MyTheme").resolve("MyTheme.css")));
+    try (var entries = Files.list(themesRoot)) {
+      assertEquals(2L, entries.filter(Files::isDirectory).count());
+    }
+  }
+
+  @Test
   void createFromDefaultCopiesDefaultThemeAndSuffixesCollisions() throws Exception {
     Files.writeString(defaultThemeRoot.resolve("Default.css"), THEME_CSS);
 
@@ -171,6 +195,59 @@ class PSThemeServiceTest {
 
     assertFalse(Files.exists(themesRoot.resolve("CopyTheme")));
     assertTrue(Files.isDirectory(themesRoot.resolve("MyTheme")));
+  }
+
+  @Test
+  void deleteDropsCachedRegionCssSoRecreatedThemeLoadsFreshRules() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(regionCssPath("MyTheme"), regionCss(cssRegion("outer", "inner", "color", "red")));
+    createTheme(themesRoot, "OtherTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("OtherTheme"), regionCss(cssRegion("outer", "inner", "padding", "4px")));
+
+    // Cache the theme's rules and stage an edit in the session cache.
+    service.prepareForEditRegionCSS("MyTheme", "tpl");
+    var staged = new PSRegionCSS("outer", "inner");
+    staged.setProperties(List.of(new PSRegionCSS.Property("color", "green")));
+    service.saveRegionCSS("MyTheme", "tpl", staged);
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    assertTrue(Files.exists(cached));
+
+    service.delete("MyTheme");
+    assertFalse(Files.exists(themesTempRoot.resolve("pssession").resolve("MyTheme")));
+
+    // A theme recreated under the same name must serve its own persisted
+    // rules, never the deleted theme's staged cache (#9822 review).
+    service.create("MyTheme", "OtherTheme");
+    PSRegionCSS loaded = service.getRegionCSS("MyTheme", "tpl", "outer", "inner");
+    assertEquals("4px", loaded.getProperties().get(0).getValue());
+  }
+
+  @Test
+  void createDropsStaleSessionRegionCssForSameName() throws Exception {
+    createTheme(themesRoot, "OtherTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("OtherTheme"), regionCss(cssRegion("outer", "inner", "padding", "4px")));
+    // Simulate a session cache left behind for a theme name not on disk.
+    Path stale =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    Files.createDirectories(stale.getParent());
+    Files.writeString(stale, regionCss(cssRegion("outer", "inner", "color", "pink")));
+
+    service.create("MyTheme", "OtherTheme");
+
+    assertFalse(Files.exists(stale), "stale cached region CSS must be dropped on create");
+    PSRegionCSS loaded = service.getRegionCSS("MyTheme", "tpl", "outer", "inner");
+    assertEquals("4px", loaded.getProperties().get(0).getValue());
   }
 
   @Test

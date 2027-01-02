@@ -417,6 +417,35 @@ Choose **Edit layout** to open the editor:
 
 - **Theme and CSS** — pick the template **Theme** from the installed theme
   catalog and edit the **CSS override** rules applied to the template.
+- **Theme management** — beside the **Theme** picker, **Manage themes** opens
+  the theme management panel without leaving the layout editor or displacing
+  the region CSS editor. The panel lists the installed themes with the
+  template's current theme marked **Current**, and **View CSS** loads any
+  theme's CSS read-only. **Create theme** adds a theme by name from the
+  **Default theme** or from an existing theme; names are validated
+  client-side against the same rules the server enforces (non-blank, no `/`
+  or `\`, no `.` / `..` segments, no control characters) and duplicates are
+  rejected before any request is sent (names are compared
+  case-insensitively, and the server also refuses to create over an existing
+  theme name instead of merging into its folder). **Delete** asks for confirmation in an
+  in-app dialog (never a native browser confirm) and removes the theme
+  folder, also discarding that theme's cached region CSS edit session so a
+  theme later created under the same name starts from its own persisted
+  rules. The panel also lists the custom rich-text styles returned by the
+  theme service (label and CSS class) read-only. Theme changes apply to the
+  installation, so the panel stays available on read-only templates while
+  layout saves or unsaved region CSS edits are in flight. The **Theme**
+  picker reflects created and deleted themes immediately, and deleting the
+  template's selected theme clears the selection (and removes the deleted
+  theme name from the editor's undo history, so undo cannot restore a reference
+  to a deleted theme). Leaving the editor is blocked while a theme create or
+  delete is in flight, and layout save waits for the mutation to finish. The
+  panel uses
+  `GET /services/pagemanagement/theme/summary/all`, `GET .../theme/css/{name}`,
+  `GET .../theme/create/{newTheme}` (from the default theme) and
+  `GET .../theme/create/{newTheme}/{existingTheme}` (from an existing theme —
+  the server's legacy GET contract), `DELETE .../theme/delete/{theme}`, and
+  `GET .../theme/customstyles`.
 - **Region CSS (theme)** — select a region in the region tree or on the canvas
   and choose **Edit region CSS** to inspect and edit that region's theme CSS
   rule (`#outer.perc-region #region.perc-region`) without leaving the layout

@@ -1595,6 +1595,29 @@ export function pushLayoutHistory(
   return { past, present: next, future: [] };
 }
 
+/**
+ * Drop references to a deleted theme from every history snapshot
+ * ({@code past}, {@code present}, {@code future}). Deleting a theme is an
+ * installation-wide, irreversible catalog change, so undo/redo must not
+ * restore a layout snapshot naming the deleted theme (#9822). Returns the
+ * same history reference when no snapshot references the theme.
+ */
+export function clearThemeFromLayoutHistory(
+  history: LayoutHistory,
+  themeName: string,
+): LayoutHistory {
+  const clear = (layout: PageTemplateLayout): PageTemplateLayout =>
+    layout.theme === themeName ? { ...layout, theme: "" } : layout;
+  const present = clear(history.present);
+  const past = history.past.map(clear);
+  const future = history.future.map(clear);
+  const changed =
+    present !== history.present ||
+    past.some((item, index) => item !== history.past[index]) ||
+    future.some((item, index) => item !== history.future[index]);
+  return changed ? { past, present, future } : history;
+}
+
 export function undoLayoutHistory(history: LayoutHistory): LayoutHistory {
   const previous = history.past[history.past.length - 1];
   if (!previous) return history;

@@ -360,6 +360,65 @@ const KEYS = {
     "perc.ui.design.modern@Save the template layout before merging region CSS.",
   REGION_CSS_STAGED_CONFIRM:
     "perc.ui.design.modern@You have unmerged region CSS changes in the edit cache. Leave without merging?",
+  /** Theme management panel (#9822, parent #8960). */
+  THEME_MANAGE_OPEN: "perc.ui.design.modern@Manage themes",
+  THEME_MANAGE_OPEN_ARIA:
+    "perc.ui.design.modern@Manage installed themes and rich-text styles",
+  THEME_PANEL_TITLE: "perc.ui.design.modern@Theme management",
+  THEME_PANEL_HINT:
+    "perc.ui.design.modern@List installed themes, view a theme's CSS, create a theme from the default or an existing theme, and delete themes. Theme changes apply to the installation.",
+  THEME_PANEL_CLOSE: "perc.ui.design.modern@Close",
+  THEME_PANEL_LOADING: "perc.ui.design.modern@Loading themes…",
+  THEME_PANEL_LOAD_ERROR: "perc.ui.design.modern@Could not load themes.",
+  THEME_PANEL_RETRY: "perc.ui.design.modern@Retry",
+  THEME_PANEL_EMPTY: "perc.ui.design.modern@No themes installed.",
+  THEME_COL_NAME: "perc.ui.design.modern@Theme",
+  THEME_COL_ACTIONS: "perc.ui.design.modern@Actions",
+  THEME_CURRENT_BADGE: "perc.ui.design.modern@Current",
+  THEME_VIEW_CSS: "perc.ui.design.modern@View CSS",
+  THEME_VIEW_CSS_ARIA:
+    "perc.ui.design.modern@View CSS for theme {0}",
+  THEME_CSS_VIEW_TITLE: "perc.ui.design.modern@Theme CSS: {0}",
+  THEME_CSS_LOADING: "perc.ui.design.modern@Loading theme CSS…",
+  THEME_CSS_LOAD_ERROR: "perc.ui.design.modern@Could not load theme CSS.",
+  THEME_CSS_EMPTY: "perc.ui.design.modern@This theme has no CSS content.",
+  THEME_CSS_CLOSE: "perc.ui.design.modern@Close theme CSS",
+  THEME_DELETE: "perc.ui.design.modern@Delete",
+  THEME_DELETE_ARIA: "perc.ui.design.modern@Delete theme {0}",
+  THEME_DELETE_TITLE: "perc.ui.design.modern@Delete theme",
+  THEME_DELETE_CONFIRM:
+    "perc.ui.design.modern@Delete theme '{0}'? This cannot be undone.",
+  THEME_DELETE_ERROR: "perc.ui.design.modern@Could not delete theme.",
+  THEME_DELETED: "perc.ui.design.modern@Theme '{0}' deleted.",
+  THEME_CREATE_TITLE: "perc.ui.design.modern@Create theme",
+  THEME_CREATE_HINT:
+    "perc.ui.design.modern@Creates a new theme folder from the default theme or from an existing theme.",
+  THEME_CREATE_NAME: "perc.ui.design.modern@New theme name",
+  THEME_CREATE_SOURCE: "perc.ui.design.modern@Create from",
+  THEME_CREATE_SOURCE_DEFAULT: "perc.ui.design.modern@Default theme",
+  THEME_CREATE_SOURCE_EXISTING: "perc.ui.design.modern@Existing themes",
+  THEME_CREATE_SUBMIT: "perc.ui.design.modern@Create theme",
+  THEME_CREATE_BUSY: "perc.ui.design.modern@Creating theme…",
+  THEME_CREATE_ERROR: "perc.ui.design.modern@Could not create theme.",
+  THEME_CREATED: "perc.ui.design.modern@Theme '{0}' created.",
+  THEME_CREATE_NAME_REQUIRED:
+    "perc.ui.design.modern@Theme name is required.",
+  THEME_CREATE_NAME_INVALID:
+    "perc.ui.design.modern@Theme name cannot contain '/', '\\', '..' or control characters.",
+  THEME_CREATE_NAME_DUPLICATE:
+    "perc.ui.design.modern@A theme with that name already exists.",
+  THEME_CUSTOM_STYLES_TITLE:
+    "perc.ui.design.modern@Custom rich-text styles",
+  THEME_CUSTOM_STYLES_HINT:
+    "perc.ui.design.modern@Read-only list of custom classes available to rich-text editors.",
+  THEME_CUSTOM_STYLES_LOADING:
+    "perc.ui.design.modern@Loading custom rich-text styles…",
+  THEME_CUSTOM_STYLES_LOAD_ERROR:
+    "perc.ui.design.modern@Could not load custom rich-text styles.",
+  THEME_CUSTOM_STYLES_EMPTY:
+    "perc.ui.design.modern@No custom rich-text styles defined.",
+  THEME_CUSTOM_STYLES_CLASS: "perc.ui.design.modern@Class",
+  THEME_CUSTOM_STYLES_LABEL: "perc.ui.design.modern@Label",
   LAYOUT_REGIONS: "perc.ui.design.modern@Regions",
   LAYOUT_REGIONS_HINT:
     "perc.ui.design.modern@Edit region CSS classes, add or remove regions, then place and configure widgets in each region.",

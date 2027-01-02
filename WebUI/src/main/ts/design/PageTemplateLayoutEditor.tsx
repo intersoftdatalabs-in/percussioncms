@@ -22,6 +22,7 @@ import {
   isSessionRedirectError,
 } from "../api/client";
 import { clearRegionCssCache } from "../api/design/themeRegionCssApi";
+import type { ThemeSummaryRow } from "../api/design/themeManagementApi";
 import {
   downloadPageTemplateXml,
   listLayoutThemes,
@@ -46,6 +47,7 @@ import { LayoutCanvas } from "./LayoutCanvas";
 import { DESIGN_MSG } from "./messages";
 import { PageTemplateRegionCssPanel } from "./PageTemplateRegionCssPanel";
 import { PageTemplateUsagePanel } from "./PageTemplateUsagePanel";
+import { ThemeManagementPanel } from "./ThemeManagementPanel";
 import { PageTemplateStylePreviewPanel } from "./PageTemplateStylePreviewPanel";
 import type { TemplatePreviewViewportId } from "./pageTemplateStylePreview";
 import {
@@ -54,6 +56,7 @@ import {
   addWidgetProperty,
   canRedoLayoutHistory,
   canRemoveRegion,
+  clearThemeFromLayoutHistory,
   canUndoLayoutHistory,
   canvasSelectionsEqual,
   clampRegionColumnSpan,
@@ -561,6 +564,12 @@ export function PageTemplateLayoutEditor({
   const [paletteDefinitionId, setPaletteDefinitionId] = useState("");
   // Pages-using-this-template drawer (#9709); opened from the header.
   const [usageOpen, setUsageOpen] = useState(false);
+  // Theme management panel (#9822): theme CRUD + CSS view + custom styles,
+  // surfaced from the Theme and CSS section. `themePanelBusy` covers an
+  // in-flight mutation or the panel's delete confirmation dialog: the toggle
+  // stays disabled (no unmount mid-mutation) and background shortcuts pause.
+  const [themePanelOpen, setThemePanelOpen] = useState(false);
+  const [themePanelBusy, setThemePanelBusy] = useState(false);
   // Per-region theme CSS editor (#9801): panel open state, its live-preview
   // rule CSS, and unsaved-edit flag feeding the editor's dirty guards.
   const [regionCssOpen, setRegionCssOpen] = useState(false);
@@ -575,6 +584,13 @@ export function PageTemplateLayoutEditor({
   );
   // Cache keys whose session cache holds saved/reset region CSS not merged.
   const [regionCssStagedKeys, setRegionCssStagedKeys] = useState<string[]>([]);
+  // Latest deleted theme (monotonic token) forwarded to an open region CSS
+  // panel so it purges prepared/staged/pending-deletion state for that theme
+  // (#9822 review).
+  const [themeInvalidation, setThemeInvalidation] = useState<{
+    name: string;
+    token: number;
+  } | null>(null);
   // True while the region CSS panel has a cache mutation/load in flight.
   const [regionCssBusy, setRegionCssBusy] = useState(false);
   // True while Back awaits leave-time region CSS cache cleanup.
@@ -612,6 +628,8 @@ export function PageTemplateLayoutEditor({
     setWidgetClipboard(null);
     setPaletteQuery("");
     setPaletteDefinitionId("");
+    setThemePanelOpen(false);
+    setThemePanelBusy(false);
     setRegionCssOpen(false);
     setRegionCssPreviewCss("");
     setRegionCssDirty(false);
@@ -726,14 +744,21 @@ export function PageTemplateLayoutEditor({
     metadataRefreshPending ||
     metadataRefreshFailed ||
     metadataSavePending ||
-    regionCssBusy;
+    regionCssBusy ||
+    themePanelBusy;
 
   const readOnly = layout?.readOnly === true;
   const disabled = busy || readOnly || regionCssLeaving;
-  // While the discard confirmation is open, the focus-trapped modal owns
-  // the keyboard: background shortcuts must not mutate the layout behind
-  // it (see the shortcut effect below).
-  const confirmDialogOpen = dialogs.isOpen;
+  // Theme catalog changes are installation-scoped (not template edits), so
+  // they stay available on read-only templates but pause while a layout save
+  // or region CSS session mutation is in flight.
+  const themePanelDisabled =
+    busy || regionCssLeaving || regionCssDirty || regionCssBusy;
+  const themePanelToggleDisabled = themePanelDisabled || themePanelBusy;
+  // While the discard confirmation or the theme panel's delete confirmation
+  // is open, the focus-trapped modal owns the keyboard: background shortcuts
+  // must not mutate the layout behind it (see the shortcut effect below).
+  const confirmDialogOpen = dialogs.isOpen || themePanelBusy;
   const dirty = isLayoutDirty(layout, baseline);
   // Unsaved or unmerged staged region CSS also guards leaving the editor /
   // closing the tab, but only layout edits drive the layout Save button.
@@ -851,6 +876,61 @@ export function PageTemplateLayoutEditor({
     setValidation(null);
     setIssues([]);
     setError(null);
+  }
+
+  // Theme management (#9822): mirror the installed theme catalog reported by
+  // the panel so the theme select reflects creates/deletes immediately.
+  function handleThemeCatalogChanged(rows: readonly ThemeSummaryRow[]): void {
+    setThemes(
+      rows.map((row) => ({
+        name: row.name,
+        cssFilePath: row.cssFilePath,
+        thumbUrl: row.thumbUrl,
+      })),
+    );
+  }
+
+  // Deleting the theme currently selected on this layout clears the
+  // selection so the editor never keeps a dangling theme name. Theme
+  // deletion is not an undoable layout edit: sanitize every history
+  // snapshot too so undo/redo cannot bring the deleted theme name back.
+  // Region CSS session entries scoped to the deleted theme are invalidated
+  // here and in the mounted panel: the server drops the theme's session
+  // cache (PSThemeService.delete), so a theme re-created under the same name
+  // must re-prepare and can never merge the deleted theme's cached rules
+  // (#9822 review).
+  function handleThemeDeleted(name: string): void {
+    const keyPrefix = `${name}\u0000`;
+    const belongsToDeletedTheme = (key: string) => key.startsWith(keyPrefix);
+    if (layout?.theme === name) {
+      setLayout((current) =>
+        current != null && current.theme === name
+          ? { ...current, theme: "" }
+          : current,
+      );
+      setNotice(null);
+      setValidation(null);
+      setIssues([]);
+      setError(null);
+      if (regionCssOpen) {
+        setRegionCssOpen(false);
+      }
+      setRegionCssPreviewCss("");
+      setRegionCssDirty(false);
+    }
+    setHistory((prev) =>
+      prev ? clearThemeFromLayoutHistory(prev, name) : prev,
+    );
+    setRegionCssPreparedKeys((keys) =>
+      keys.filter((key) => !belongsToDeletedTheme(key)),
+    );
+    setRegionCssStagedKeys((keys) =>
+      keys.filter((key) => !belongsToDeletedTheme(key)),
+    );
+    setThemeInvalidation((prev) => ({
+      name,
+      token: (prev?.token ?? 0) + 1,
+    }));
   }
 
   function applyHistory(nextHistory: LayoutHistory): void {
@@ -986,7 +1066,9 @@ export function PageTemplateLayoutEditor({
    * Escape, a displaced request, and unmount resolve false (fail-closed).
    */
   async function handleBack(): Promise<void> {
-    if (regionCssBusy || regionCssLeaving) return;
+    // Leaving while an installation-wide theme mutation is in flight would
+    // unmount the panel and discard its completion/error notice (#9822).
+    if (regionCssBusy || regionCssLeaving || themePanelBusy) return;
     if (
       anyDirty &&
       !(
@@ -1934,7 +2016,7 @@ export function PageTemplateLayoutEditor({
           type="button"
           data-testid="design-layout-back"
           aria-label={DESIGN_MSG.LAYOUT_BACK_ARIA}
-          disabled={regionCssBusy || regionCssLeaving}
+          disabled={regionCssBusy || regionCssLeaving || themePanelBusy}
           onClick={() => void handleBack()}
           style={headerActionStyle}
         >
@@ -2158,6 +2240,36 @@ export function PageTemplateLayoutEditor({
                 ))}
               </select>
             </div>
+            <div style={{ marginTop: "8px", marginBottom: "10px" }}>
+              <button
+                type="button"
+                data-testid="design-layout-theme-manage-open"
+                aria-label={message(DESIGN_MSG.THEME_MANAGE_OPEN_ARIA)}
+                aria-expanded={themePanelOpen}
+                disabled={themePanelToggleDisabled}
+                onClick={() => setThemePanelOpen((open) => !open)}
+                style={{
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  padding: "5px 10px",
+                  cursor: themePanelToggleDisabled ? "not-allowed" : "pointer",
+                  font: "inherit",
+                }}
+              >
+                {message(DESIGN_MSG.THEME_MANAGE_OPEN)}
+              </button>
+              {themePanelOpen ? (
+                <ThemeManagementPanel
+                  selectedTheme={layout.theme}
+                  disabled={themePanelDisabled}
+                  onBusyChange={setThemePanelBusy}
+                  onThemesChanged={handleThemeCatalogChanged}
+                  onThemeDeleted={handleThemeDeleted}
+                  onClose={() => setThemePanelOpen(false)}
+                />
+              ) : null}
+            </div>
             <label
               htmlFor="design-layout-css-override"
               style={{ display: "block", marginBottom: 4 }}
@@ -2258,12 +2370,13 @@ export function PageTemplateLayoutEditor({
                 regionIds={regionCssRegionIds}
                 selectedRegionId={selectedRegionId}
                 preparedKeys={regionCssPreparedKeys}
+                invalidatedTheme={themeInvalidation}
                 onPreparedKeysChange={(keys) =>
                   setRegionCssPreparedKeys([...keys])
                 }
                 reloadToken={regionCssReloadToken}
                 layoutDirty={dirty}
-                disabled={disabled}
+                disabled={disabled || themePanelBusy}
                 onPreviewCssChange={(css) =>
                   setRegionCssPreviewCss(css ?? "")
                 }

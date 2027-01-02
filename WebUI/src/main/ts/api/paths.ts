@@ -561,6 +561,29 @@ export const PATHS = {
     return `${SERVICES_ROOT}/pagemanagement/theme/summary/all`;
   },
   /**
+   * Theme CSS load ({@code PSThemeRestService} {@code /theme/css/{name}},
+   * issue #9822): append {@code /{name}}.
+   */
+  get THEME_CSS() {
+    return `${SERVICES_ROOT}/pagemanagement/theme/css`;
+  },
+  /**
+   * Theme create ({@code PSThemeRestService}, issue #9822) — the legacy GET
+   * contract: {@code /theme/create/{newTheme}} copies the default theme and
+   * {@code /theme/create/{newTheme}/{existingTheme}} copies an existing one.
+   */
+  get THEME_CREATE() {
+    return `${SERVICES_ROOT}/pagemanagement/theme/create`;
+  },
+  /** Theme delete ({@code DELETE /theme/delete/{theme}}, issue #9822). */
+  get THEME_DELETE() {
+    return `${SERVICES_ROOT}/pagemanagement/theme/delete`;
+  },
+  /** Rich-text custom styles ({@code GET /theme/customstyles}, issue #9822). */
+  get THEME_CUSTOM_STYLES() {
+    return `${SERVICES_ROOT}/pagemanagement/theme/customstyles`;
+  },
+  /**
    * Per-region theme CSS ({@code PSThemeRestService} {@code /theme/regioncss},
    * issue #9801): GET/DELETE
    * {@code .../{theme}/{templatename}/{outerregion}/{region}} and POST

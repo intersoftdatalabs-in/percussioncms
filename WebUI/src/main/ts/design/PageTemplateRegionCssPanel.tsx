@@ -90,6 +90,14 @@ export interface PageTemplateRegionCssPanelProps {
   stagedKeys?: readonly string[];
   /** Reports the current staged cache keys after every cache mutation. */
   onStagedKeysChange?: (keys: readonly string[]) => void;
+  /**
+   * Latest theme deleted by the host editor (#9822), with a monotonic token
+   * so repeat deletions of a re-created name re-trigger invalidation. The
+   * panel purges every prepared/staged/pending-deletion entry scoped to that
+   * theme and drops a loaded draft for it, so a theme re-created under the
+   * same name can never load or merge the deleted theme's cached rules.
+   */
+  invalidatedTheme?: { name: string; token: number } | null;
   /** Reports whether a cache mutation / load is currently in flight. */
   onBusyChange?: (busy: boolean) => void;
   onClose: () => void;
@@ -176,6 +184,7 @@ export function PageTemplateRegionCssPanel({
   layoutDirty = false,
   disabled = false,
   stagedKeys,
+  invalidatedTheme,
   onPreviewCssChange,
   onDirtyChange,
   onStagedKeysChange,
@@ -238,6 +247,61 @@ export function PageTemplateRegionCssPanel({
       mountedRef.current = false;
     };
   }, []);
+
+  // Deleting a theme invalidates every region-CSS session entry scoped to it
+  // (the server drops its session cache in PSThemeService.delete) so a theme
+  // re-created under the same name must re-prepare and can never merge the
+  // deleted theme's staged rules or pending deletions (#9822 review).
+  // Declared before the load effect so a forced dirty-draft discard is
+  // visible to it in the same commit.
+  const invalidatedThemeTokenRef = useRef(invalidatedTheme?.token ?? 0);
+  useEffect(() => {
+    if (
+      !invalidatedTheme ||
+      invalidatedTheme.token === invalidatedThemeTokenRef.current
+    ) {
+      return;
+    }
+    invalidatedThemeTokenRef.current = invalidatedTheme.token;
+    const themeName = invalidatedTheme.name;
+    if (!themeName) return;
+    const prefix = `${themeName}\u0000`;
+    let preparedChanged = false;
+    for (const key of [...preparedKeysRef.current]) {
+      if (key.startsWith(prefix)) {
+        preparedKeysRef.current.delete(key);
+        preparedChanged = true;
+      }
+    }
+    if (preparedChanged) {
+      onPreparedKeysRef.current?.([...preparedKeysRef.current]);
+    }
+    let stagedChanged = false;
+    for (const key of [...stagedKeysRef.current]) {
+      if (key.startsWith(prefix)) {
+        stagedKeysRef.current.delete(key);
+        stagedChanged = true;
+      }
+    }
+    if (stagedChanged) {
+      onStagedKeysRef.current?.([...stagedKeysRef.current]);
+    }
+    setDeletedRegionsByKey((prev) => {
+      const stale = Object.keys(prev).filter((key) => key.startsWith(prefix));
+      if (stale.length === 0) return prev;
+      const next = { ...prev };
+      for (const key of stale) delete next[key];
+      return next;
+    });
+    if (lastLoadedTargetRef.current.startsWith(prefix)) {
+      // The deleted theme's loaded rows/draft can no longer be saved: drop
+      // them without a discard guard and let the load effect reset state.
+      allowDirtyReloadRef.current = true;
+      setPendingDiscard(null);
+      setPendingSwitchRegion(null);
+      setPendingOuterReload(false);
+    }
+  }, [invalidatedTheme]);
 
   const dirty = useMemo(
     () => rowsKey(rows) !== rowsKey(baselineRows),

@@ -26,6 +26,7 @@ import {
   addWidgetProperty,
   canRedoLayoutHistory,
   canUndoLayoutHistory,
+  clearThemeFromLayoutHistory,
   canvasSelectionsEqual,
   createLayoutHistory,
   findRegionPathById,
@@ -370,6 +371,29 @@ describe("pageTemplateLayoutModel undo/redo history (#8963 T006)", () => {
     history = redoLayoutHistory(history);
     expect(flattenRegions(history.present.rootRegion)[1]?.region.cssClass).toBe("changed");
     expect(canRedoLayoutHistory(history)).toBe(false);
+  });
+
+  it("clears a deleted theme from every history snapshot without touching others", () => {
+    const base = sample();
+    const alt = { ...base, theme: "perc-alt" };
+    const renamed = { ...alt, cssOverride: ".x { color: blue; }" };
+    let history = createLayoutHistory(base);
+    history = pushLayoutHistory(history, alt);
+    history = pushLayoutHistory(history, renamed);
+    history = undoLayoutHistory(history);
+
+    const cleared = clearThemeFromLayoutHistory(history, "perc-default");
+    expect(cleared).not.toBe(history);
+    expect(cleared.past.map((item) => item.theme)).toEqual([""]);
+    expect(cleared.present.theme).toBe("perc-alt");
+    expect(cleared.future.map((item) => item.theme)).toEqual(["perc-alt"]);
+    // Other fields survive and other themes stay untouched.
+    expect(cleared.past[0]?.cssOverride).toBe(base.cssOverride);
+    expect(clearThemeFromLayoutHistory(history, "unrelated")).toBe(history);
+
+    // Undo after the clear never restores the deleted theme name.
+    const undone = undoLayoutHistory(cleared);
+    expect(undone.present.theme).toBe("");
   });
 
   it("ignores snapshot-equal pushes and clears redo on a fresh edit", () => {

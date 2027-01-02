@@ -1134,4 +1134,86 @@ describe("PageTemplateRegionCssPanel (#9801)", () => {
     });
     expect(mergeRegionCss).not.toHaveBeenCalled();
   });
+
+  it("purges a deleted theme's session state so a recreated theme re-prepares and cannot merge stale deletions (#9822 review)", async () => {
+    const onPreparedKeysChange = vi.fn();
+    const onStagedKeysChange = vi.fn();
+    const props = {
+      theme: "themeA",
+      templateName: "sample.layout",
+      templateId: "1-101-7",
+      outerRegionId: "percRoot",
+      regionIds: ["percRoot", "container"],
+      selectedRegionId: "container",
+      onPreparedKeysChange,
+      onStagedKeysChange,
+      onPreviewCssChange: vi.fn(),
+      onDirtyChange: vi.fn(),
+      onClose: vi.fn(),
+    };
+    const { rerender } = render(<PageTemplateRegionCssPanel {...props} />);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-region-css-prop-value-0") as HTMLInputElement)
+          .value,
+      ).toBe("red");
+    });
+    await waitFor(() => {
+      expect(onPreparedKeysChange).toHaveBeenLastCalledWith([
+        "themeA\u0000sample.layout",
+      ]);
+    });
+    // Stage a rule reset (a pending deletion scoped to themeA's cache key).
+    fireEvent.click(screen.getByTestId("design-layout-region-css-reset"));
+    await waitFor(() => {
+      expect(deleteRegionCss).toHaveBeenCalledWith(
+        "themeA",
+        "sample.layout",
+        "percRoot",
+        "container",
+      );
+    });
+    await waitFor(() => {
+      expect(onStagedKeysChange).toHaveBeenLastCalledWith([
+        "themeA\u0000sample.layout",
+      ]);
+    });
+    // Host deletes themeA: the layout's theme is cleared and the panel gets
+    // the invalidation token in the same render.
+    rerender(
+      <PageTemplateRegionCssPanel
+        {...props}
+        theme=""
+        invalidatedTheme={{ name: "themeA", token: 1 }}
+      />,
+    );
+    await waitFor(() => {
+      expect(onPreparedKeysChange).toHaveBeenLastCalledWith([]);
+    });
+    expect(onStagedKeysChange).toHaveBeenLastCalledWith([]);
+    expect(screen.queryByTestId("design-layout-region-css-prop-name-0")).toBeNull();
+    expect(screen.queryByTestId("design-layout-region-css-reload-guard")).toBeNull();
+    // A same-named theme is created and selected: it must prepare the cache
+    // again and merge without the deleted theme's pending deletion.
+    rerender(
+      <PageTemplateRegionCssPanel
+        {...props}
+        theme="themeA"
+        invalidatedTheme={{ name: "themeA", token: 1 }}
+      />,
+    );
+    await waitFor(() => {
+      expect(prepareRegionCssForEdit).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-region-css-prop-value-0") as HTMLInputElement)
+          .value,
+      ).toBe("red");
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-merge"));
+    await waitFor(() => {
+      expect(mergeRegionCss).toHaveBeenCalledWith("themeA", "1-101-7", []);
+    });
+  });
 });
