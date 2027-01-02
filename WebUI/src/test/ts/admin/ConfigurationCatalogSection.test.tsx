@@ -4086,6 +4086,93 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(mockedUpdate).not.toHaveBeenCalled();
   });
 
+  it("renders promoted audit-log and startup knobs as editable typed editors (#9906)", async () => {
+    mockedList.mockResolvedValue([AUDIT_LOG_ENTRY, AUDIT_FILE_PATH_ENTRY, STARTUP_DISABLED_LIST_ENTRY]);
+    mockedGet.mockImplementation(async (key: string) =>
+      key === "auditLog.filePath"
+        ? AUDIT_FILE_PATH_ENTRY
+        : key === "startupProcessManager.DISABLED"
+          ? STARTUP_DISABLED_LIST_ENTRY
+          : AUDIT_LOG_ENTRY,
+    );
+    mockedUpdate.mockImplementation(async (key: string, value: string) =>
+      key === "auditLog.filePath"
+        ? { ...AUDIT_FILE_PATH_ENTRY, currentValue: value, modifiedFromDefault: true }
+        : key === "startupProcessManager.DISABLED"
+          ? { ...STARTUP_DISABLED_LIST_ENTRY, currentValue: value, modifiedFromDefault: true }
+          : { ...AUDIT_LOG_ENTRY, currentValue: value, modifiedFromDefault: true },
+    );
+    render(<ConfigurationCatalogSection />);
+
+    // Boolean toggle/select for auditLog.generateLog: server vocabulary, current selected.
+    fireEvent.click(await screen.findByTestId("config-inspect-auditLog.generateLog"));
+    await screen.findByTestId("config-detail");
+    expect(screen.queryByTestId("config-readonly-hint")).toBeNull();
+    const boolEditor = screen.getByTestId("config-edit-input") as HTMLSelectElement;
+    expect(boolEditor.tagName).toBe("SELECT");
+    expect(Array.from(boolEditor.options).map((o) => o.value)).toEqual(["true", "false"]);
+    expect(boolEditor.value).toBe("true");
+    fireEvent.change(boolEditor, { target: { value: "false" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(mockedUpdate).toHaveBeenCalledWith("auditLog.generateLog", "false", undefined),
+    );
+
+    // Path/text editor for auditLog.filePath, grouped under audit-log.properties.
+    fireEvent.click(await screen.findByTestId("config-inspect-auditLog.filePath"));
+    await screen.findByTestId("config-detail");
+    expect(screen.getByTestId("config-detail").textContent).toContain("audit-log.properties");
+    const pathEditor = screen.getByTestId("config-edit-input") as HTMLInputElement;
+    expect(pathEditor.disabled).toBe(false);
+    expect(pathEditor.value).toBe("C:/DevEnv/log");
+    fireEvent.change(pathEditor, { target: { value: "D:/audit-logs" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(mockedUpdate).toHaveBeenCalledWith("auditLog.filePath", "D:/audit-logs", undefined),
+    );
+
+    // List chip editor for startupProcessManager.DISABLED.
+    fireEvent.click(await screen.findByTestId("config-inspect-startupProcessManager.DISABLED"));
+    await screen.findByTestId("config-detail");
+    expect(screen.getByTestId("config-list-editor")).toBeDefined();
+    expect(screen.getByTestId("config-list-token-0").textContent).toContain(
+      "PSFixZerosInRelationshipProperties",
+    );
+    expect(screen.getByTestId("config-list-token-1").textContent).toContain(
+      "PSFixOrphanedManagedLinks",
+    );
+    const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: "PSFixStaleDataForContentTypes" } });
+    fireEvent.click(screen.getByTestId("config-list-add-button"));
+    expect(screen.getByTestId("config-list-token-2").textContent).toContain(
+      "PSFixStaleDataForContentTypes",
+    );
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(mockedUpdate).toHaveBeenCalledWith(
+        "startupProcessManager.DISABLED",
+        "PSFixZerosInRelationshipProperties,PSFixOrphanedManagedLinks,PSFixStaleDataForContentTypes",
+        undefined,
+      ),
+    );
+  });
+
+  it("keeps promoted audit/startup knobs read-only for Designers (facets canEdit=false) (#9906)", async () => {
+    mockedFacets.mockResolvedValue({ ...DEFAULT_FACETS, canEdit: false });
+    mockedList.mockResolvedValue([AUDIT_LOG_ENTRY]);
+    mockedGet.mockResolvedValue(AUDIT_LOG_ENTRY);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-auditLog.generateLog"));
+    await screen.findByTestId("config-detail");
+
+    const editor = screen.getByTestId("config-edit-input") as HTMLSelectElement;
+    expect(editor.disabled).toBe(true);
+    expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(editor, { target: { value: "false" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    expect(mockedUpdate).not.toHaveBeenCalled();
+  });
+
   it("renders CMS Jetty read-only domain rows masked and offers their categories/sources (#9236)", async () => {
     mockedList.mockResolvedValue([
       PERC_DS_PWD_ENTRY,
@@ -4277,6 +4364,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
   // Read-only system/config operational domains (#9270): audit logging, logger, object store,
   // auth types, and the remaining config.xml sections.
+  // Promoted writable since #9906: typed true/false select, shipped default retained.
   const AUDIT_LOG_ENTRY = {
     key: "auditLog.generateLog",
     displayName: "Generate audit log",
@@ -4284,11 +4372,30 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     sourceFile: "audit-log.properties",
     dataType: "boolean",
     currentValue: "true",
+    defaultValue: "true",
+    allowedValues: ["true", "false"],
+    allowEmpty: false,
     secret: false,
     restartRequired: true,
     visibility: "ADMIN",
     modifiedFromDefault: false,
-    readOnly: true,
+    readOnly: false,
+  };
+
+  const AUDIT_FILE_PATH_ENTRY = {
+    key: "auditLog.filePath",
+    displayName: "Audit log directory",
+    category: "Audit",
+    sourceFile: "audit-log.properties",
+    dataType: "path",
+    currentValue: "C:/DevEnv/log",
+    defaultValue: "C:\\DevEnv\\log",
+    allowEmpty: false,
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: true,
+    readOnly: false,
   };
 
   const OBJECTSTORE_SECRET_ENTRY = {
@@ -4364,18 +4471,41 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     readOnly: true,
   };
 
+  // Promoted writable since #9906: typed true/false select, shipped default retained.
   const STARTUP_PROCESS_ENTRY = {
     key: "startupProcessManager.PSTouchFiles",
-    displayName: "Startup process PSTouchFiles",
+    displayName: "Touch web resources at startup",
     category: "Diagnostics",
     sourceFile: "startupProcessManager.properties",
     dataType: "boolean",
     currentValue: "false",
+    defaultValue: "false",
+    allowedValues: ["true", "false"],
+    allowEmpty: false,
     secret: false,
     restartRequired: true,
     visibility: "ADMIN",
     modifiedFromDefault: false,
-    readOnly: true,
+    readOnly: false,
+  };
+
+  const STARTUP_DISABLED_LIST_ENTRY = {
+    key: "startupProcessManager.DISABLED",
+    displayName: "Disabled startup processes",
+    category: "Diagnostics",
+    sourceFile: "startupProcessManager.properties",
+    dataType: "list",
+    // Space after the comma mirrors the shipped file; chips trim each token.
+    currentValue: "PSFixZerosInRelationshipProperties, PSFixOrphanedManagedLinks",
+    defaultValue:
+      "PSFixZerosInRelationshipProperties, PSFixOrphanedManagedLinks," +
+      " PSFixStaleDataForContentTypes",
+    allowEmpty: true,
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: true,
+    readOnly: false,
   };
 
   const BROWSER_UI_ENTRY = {
@@ -4606,7 +4736,6 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     render(<ConfigurationCatalogSection />);
 
     for (const entry of [
-      AUDIT_LOG_ENTRY,
       OBJECTSTORE_SECRET_ENTRY,
       RXLOGGER_ENTRY,
       AUTHTYPES_ENTRY,
@@ -4615,6 +4744,8 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       expect(await screen.findByTestId(`config-readonly-${entry.key}`)).toBeDefined();
       expect(screen.getByTestId(`config-visibility-${entry.key}`).textContent).toContain("Admin");
     }
+    // Promoted since #9906: the audit-log knob carries no Read-only badge (#9270 fixture flip).
+    expect(screen.queryByTestId("config-readonly-auditLog.generateLog")).toBeNull();
     expect(
       screen.getByTestId("config-current-objectStore.loginPw").textContent?.trim(),
     ).toBe("********");
@@ -4667,7 +4798,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
   });
 
-  it("renders repository, startup, and BrowserUISettings read-only rows masked with filters (#9314)", async () => {
+  it("renders repository, startup, and BrowserUISettings rows masked with filters (#9314, promoted startup flags #9906)", async () => {
     mockedList.mockResolvedValue([
       RXREPOSITORY_SECRET_ENTRY,
       RXREPOSITORY_SERVER_ENTRY,
@@ -4679,12 +4810,13 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     for (const entry of [
       RXREPOSITORY_SECRET_ENTRY,
       RXREPOSITORY_SERVER_ENTRY,
-      STARTUP_PROCESS_ENTRY,
       BROWSER_UI_ENTRY,
     ]) {
       expect(await screen.findByTestId(`config-readonly-${entry.key}`)).toBeDefined();
       expect(screen.getByTestId(`config-visibility-${entry.key}`).textContent).toContain("Admin");
     }
+    // Promoted since #9906: the startup flag carries no Read-only badge (#9314 fixture flip).
+    expect(screen.queryByTestId("config-readonly-startupProcessManager.PSTouchFiles")).toBeNull();
     expect(screen.getByTestId("config-current-rxrepository.PWD").textContent?.trim()).toBe(
       "********",
     );

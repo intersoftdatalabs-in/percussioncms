@@ -46,9 +46,13 @@ import org.apache.commons.lang3.StringUtils;
  * perc-datasources} definitions; #9237 — outbound {@code allowedUrls}/{@code blockedUrls}
  * patterns, {@code proxy-config.xml}, and {@code delivery-servers.xml}) are appended at read
  * time by {@code ReadOnlyConfigDomains} with {@code readOnly=true}; they are never written
- * through this catalog. The one promoted exception is the CMS {@code log4j2.xml} logger levels
+ * through this catalog. The promoted exceptions are the CMS {@code log4j2.xml} logger levels
  * (#9836): discovered writable typed-enum entries ({@link #LOG4J2_LEVEL_VALUES}) written back
  * to {@code log4j2.xml} by the adaptor; appender paths and every DTS log4j2 file stay read-only.
+ * The {@code audit-log.properties} operator knobs and {@code startupProcessManager.properties}
+ * flags (#9906) are likewise discovered as typed writable entries (allowlisted keys only, see
+ * {@link #isPromotedPropertiesCatalogKey(String)}); every other key in those two files — audit
+ * action/URI mappings and any operator-added key — stays read-only.
  *
  * <p>Pure and server-singleton-free so masking/search behavior is unit-testable: callers inject
  * the live-value lookup. Secret classification is defense-in-depth — an entry is secret when the
@@ -114,6 +118,124 @@ final class ConfigurationCatalog {
     }
     String upper = value.trim().toUpperCase(Locale.ROOT);
     return LOG4J2_LEVEL_SET.contains(upper) ? upper : value.trim();
+  }
+
+  /** Catalog-key prefix for {@code audit-log.properties} entries (#9270 discovery, #9906 promotion). */
+  static final String AUDIT_LOG_KEY_PREFIX = "auditLog.";
+
+  /** Catalog-key prefix for {@code startupProcessManager.properties} entries (#9314, #9906). */
+  static final String STARTUP_PROCESS_MANAGER_KEY_PREFIX = "startupProcessManager.";
+
+  /**
+   * Raw {@code audit-log.properties} keys promoted to typed writable entries (#9906): the clean
+   * operator knobs only. The file's audit action/URI mappings ({@code initiator_type_uri},
+   * {@code login}, custom actions, …) and any operator-added key stay read-only discovery.
+   */
+  static final Set<String> AUDIT_LOG_PROMOTED_RAW_KEYS =
+      Set.of("generateLog", "filePath", "fileName", "filePattern", "extension");
+
+  /**
+   * Raw {@code startupProcessManager.properties} keys promoted to typed writable entries (#9906):
+   * the two process-name lists and the four boolean startup flags whose consumers enable only on
+   * the literal {@code true} (case-insensitive).
+   */
+  static final Set<String> STARTUP_PROCESS_MANAGER_PROMOTED_RAW_KEYS =
+      Set.of(
+          "DISABLED",
+          "RXFIX",
+          "PSTouchFiles",
+          "PSRemovePostEditionTasks",
+          "PSImportCustCertificates",
+          "PSRotateSecureKey");
+
+  /**
+   * Shipped defaults for the promoted {@code audit-log.properties} /
+   * {@code startupProcessManager.properties} keys (#9906), mirroring {@code
+   * system/config/audit-log.properties} and {@code system/config/startupProcessManager.properties}.
+   * Reset-to-default writes these verbatim (never removes the key), so the promoted definition
+   * stays discoverable in its file after a reset. Keyed by catalog key.
+   */
+  static final Map<String, String> PROMOTED_PROPERTIES_DEFAULTS =
+      Map.ofEntries(
+          Map.entry("auditLog.generateLog", "true"),
+          Map.entry("auditLog.filePath", "C:\\DevEnv\\log"),
+          Map.entry("auditLog.fileName", "audit_event"),
+          Map.entry("auditLog.filePattern", "yyyy-MM-dd"),
+          Map.entry("auditLog.extension", "json"),
+          Map.entry(
+              "startupProcessManager.DISABLED",
+              "PSFixZerosInRelationshipProperties, PSFixOrphanedManagedLinks,"
+                  + " PSFixStaleDataForContentTypes"),
+          Map.entry(
+              "startupProcessManager.RXFIX",
+              "PSFixBrokenRelationships,PSFixNextNumberTable,PSFixInvalidFolderRelationships,"
+                  + "PSFixOrphanedContentChangeEvents,PSFixPageCatalog,PSFixAcls,PSFixFormUrl,"
+                  + "PSFixWidgetVisibility"),
+          Map.entry("startupProcessManager.PSTouchFiles", "false"),
+          Map.entry("startupProcessManager.PSRemovePostEditionTasks", "true"),
+          Map.entry("startupProcessManager.PSImportCustCertificates", "true"),
+          Map.entry("startupProcessManager.PSRotateSecureKey", "true"));
+
+  /** True for a promoted {@code auditLog.<rawKey>} catalog key (#9906 allowlist). */
+  static boolean isPromotedAuditLogKey(String key) {
+    return key != null
+        && key.startsWith(AUDIT_LOG_KEY_PREFIX)
+        && AUDIT_LOG_PROMOTED_RAW_KEYS.contains(key.substring(AUDIT_LOG_KEY_PREFIX.length()));
+  }
+
+  /** True for a promoted {@code startupProcessManager.<rawKey>} catalog key (#9906 allowlist). */
+  static boolean isPromotedStartupProcessManagerKey(String key) {
+    return key != null
+        && key.startsWith(STARTUP_PROCESS_MANAGER_KEY_PREFIX)
+        && STARTUP_PROCESS_MANAGER_PROMOTED_RAW_KEYS.contains(
+            key.substring(STARTUP_PROCESS_MANAGER_KEY_PREFIX.length()));
+  }
+
+  /** True for any promoted audit-log/startup-process catalog key (#9906), regardless of origin. */
+  static boolean isPromotedPropertiesCatalogKey(String key) {
+    return isPromotedAuditLogKey(key) || isPromotedStartupProcessManagerKey(key);
+  }
+
+  /**
+   * True for a writable promoted {@code audit-log.properties} /
+   * {@code startupProcessManager.properties} definition (#9906): not read-only, sourced from one
+   * of those two files, and on the allowlist. Read-only rows in the same files (audit action/URI
+   * mappings, operator-added keys) never match.
+   */
+  static boolean isWritablePromotedPropertiesKey(Definition definition) {
+    if (definition == null || definition.readOnly()) {
+      return false;
+    }
+    if (ReadOnlyConfigDomains.SOURCE_AUDIT_LOG_PROPERTIES.equals(definition.sourceFile())) {
+      return isPromotedAuditLogKey(definition.key());
+    }
+    if (ReadOnlyConfigDomains.SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES.equals(
+        definition.sourceFile())) {
+      return isPromotedStartupProcessManagerKey(definition.key());
+    }
+    return false;
+  }
+
+  /**
+   * Raw property name to persist/read for one definition (#9906): promoted catalog keys carry a
+   * domain prefix ({@code auditLog.filePath}) that is not part of the file, so the prefix is
+   * stripped; every other definition persists under its catalog key verbatim (server.properties
+   * keys are already raw names).
+   */
+  static String rawPropertyKey(Definition definition) {
+    if (definition == null) {
+      return null;
+    }
+    if (isPromotedAuditLogKey(definition.key())
+        && ReadOnlyConfigDomains.SOURCE_AUDIT_LOG_PROPERTIES.equals(definition.sourceFile())) {
+      return definition.key().substring(AUDIT_LOG_KEY_PREFIX.length());
+    }
+    if (isPromotedStartupProcessManagerKey(definition.key())
+        && ReadOnlyConfigDomains.SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES.equals(
+            definition.sourceFile())) {
+      return definition.key().substring(STARTUP_PROCESS_MANAGER_KEY_PREFIX.length());
+    }
+    return definition.key();
   }
 
   /**
@@ -998,6 +1120,13 @@ final class ConfigurationCatalog {
         if (isCmsLog4j2LoggerLevelKey(key)) {
           return false;
         }
+        // Promoted audit-log string knobs (#9906) are required: the audit logger cannot run
+        // with a blank file name/pattern/extension, and the validator rejects empty for them.
+        if ("auditLog.fileName".equals(key)
+            || "auditLog.filePattern".equals(key)
+            || "auditLog.extension".equals(key)) {
+          return false;
+        }
         EnumRule rule = enumRule(key);
         return rule == null || rule.allowEmpty();
       }
@@ -1128,9 +1257,21 @@ final class ConfigurationCatalog {
           throw invalid(definition.key(), "must not be blank");
         }
         rejectLineBreaks(definition.key(), value);
+        // Promoted audit-log directory (#9906): absolute and relative directories are fine,
+        // but a '..' segment is path traversal out of the configured log root.
+        if ("auditLog.filePath".equals(definition.key())) {
+          rejectDotDotSegments(definition.key(), value);
+        }
         return value;
       default:
         rejectLineBreaks(definition.key(), value);
+        // Promoted audit-log string knobs (#9906) carry their own required/shape rules; they
+        // are not enum keys, so this runs before (and instead of) the free-form fall-through.
+        if ("auditLog.fileName".equals(definition.key())
+            || "auditLog.filePattern".equals(definition.key())
+            || "auditLog.extension".equals(definition.key())) {
+          return validatePromotedAuditLogString(definition.key(), value);
+        }
         validateEnum(definition.key(), value);
         // CMS log4j2 logger levels persist in canonical upper-case form (#9836).
         return isCmsLog4j2LoggerLevelKey(definition.key())
@@ -1158,7 +1299,62 @@ final class ConfigurationCatalog {
         if (TRUSTED_PROXIES_KEY.equals(key) && !isValidTrustedProxyEntry(token)) {
           throw invalid(key, "list entries must be IP addresses or CIDR blocks");
         }
+        // Promoted startup-process lists (#9906): entries are startup-process / RxFix class
+        // simple names (dotted fully-qualified names accepted) matched by the consumers
+        // against class simple names — anything else could never match and is rejected here.
+        if ((STARTUP_PROCESS_MANAGER_KEY_PREFIX + "DISABLED").equals(key)
+            || (STARTUP_PROCESS_MANAGER_KEY_PREFIX + "RXFIX").equals(key)) {
+          if (!STARTUP_PROCESS_NAME.matcher(token.trim()).matches()) {
+            throw invalid(
+                key, "list entries must be startup process class names (letters, digits, '_', '$', '.')");
+          }
+        }
       }
+    }
+    return value;
+  }
+
+  /** Startup-process class-name token for the promoted DISABLED/RXFIX lists (#9906). */
+  private static final Pattern STARTUP_PROCESS_NAME =
+      Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
+
+  /** Reject any {@code ..} path segment (split on either separator, portable by construction). */
+  private static void rejectDotDotSegments(String key, String value) {
+    for (String segment : value.split("[/\\\\]")) {
+      if ("..".equals(segment)) {
+        throw invalid(key, "must not contain '..' path traversal segments");
+      }
+    }
+  }
+
+  /**
+   * Required-shape validation for the promoted audit-log string knobs (#9906): {@code fileName}
+   * is a single file-name segment (no directory separators, never {@code .}/{@code ..}),
+   * {@code filePattern} is a date pattern with no separators or traversal, and {@code extension}
+   * is a bare alphanumeric suffix without a dot. All three reject blank — the audit logger
+   * cannot form a file name without them — matching {@code allowEmpty=false} above.
+   */
+  private static String validatePromotedAuditLogString(String key, String value) {
+    if (value.isEmpty()) {
+      throw invalid(key, "must not be blank");
+    }
+    rejectLineBreaks(key, value);
+    if ("auditLog.fileName".equals(key)) {
+      if (value.contains("/") || value.contains("\\") || ".".equals(value) || "..".equals(value)) {
+        throw invalid(
+            key, "must be a single file name without directory separators or '..' traversal");
+      }
+      return value;
+    }
+    if ("auditLog.filePattern".equals(key)) {
+      if (value.contains("/") || value.contains("\\") || value.contains("..")) {
+        throw invalid(key, "must be a date pattern without directory separators or '..' traversal");
+      }
+      return value;
+    }
+    // auditLog.extension
+    if (!value.matches("[A-Za-z0-9]+")) {
+      throw invalid(key, "must be a bare alphanumeric file extension without a dot");
     }
     return value;
   }
@@ -1673,7 +1869,15 @@ final class ConfigurationCatalog {
           "allowLinksToOrphans",
           "isWidgetBuilderActive",
           "allowTrueInlineTemplates",
-          "allowExternalAvatarFetch");
+          "allowExternalAvatarFetch",
+          // #9906: audit-log generation and the startup-process flags are enabled only by the
+          // literal true (equalsIgnoreCase("true") in PSTouchFiles et al.); yes/no would
+          // persist a value the consumers read as false.
+          "auditLog.generateLog",
+          "startupProcessManager.PSTouchFiles",
+          "startupProcessManager.PSRemovePostEditionTasks",
+          "startupProcessManager.PSImportCustCertificates",
+          "startupProcessManager.PSRotateSecureKey");
 
   private static String validateBoolean(String key, String value) {
     String lower = value.toLowerCase(Locale.ROOT);

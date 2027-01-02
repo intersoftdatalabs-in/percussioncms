@@ -103,9 +103,11 @@ import org.w3c.dom.NodeList;
  * {@code perc-datasources} driver/URL-host/credential-masked metadata, via {@link
  * ReadOnlyConfigDomains}) are merged into reads/exports with {@code readOnly=true}; writes,
  * rollbacks, and import changes against them are rejected (405 / INVALID import row) without
- * touching disk. The promoted exception is the CMS {@code log4j2.xml} logger levels (#9836):
- * typed writable enum entries written back to {@code log4j2.xml} through the same lock/backup/
- * audit/rollback/concurrency machinery as {@code server.properties} and {@code config.xml}.
+ * touching disk. The promoted exceptions are the CMS {@code log4j2.xml} logger levels (#9836)
+ * and the allowlisted {@code audit-log.properties} / {@code startupProcessManager.properties}
+ * operator knobs (#9906): typed writable entries written back to their own files through the
+ * same lock/backup/audit/rollback/concurrency machinery as {@code server.properties} and
+ * {@code config.xml} (catalog keys persist under their raw property names).
  *
  * <p>Read RBAC: Admin or Designer (Developer) — checked before any lookup so non-privileged
  * callers get 403 without an existence oracle for keys. Visibility (#9067): Designer-only
@@ -258,6 +260,13 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   // Write target for the promoted CMS log4j2.xml logger levels (#9836); defaults to the
   // production discovery layout resolver.
   private final Supplier<Path> log4j2XmlPath;
+  // Write targets for the promoted audit-log.properties / startupProcessManager.properties
+  // keys (#9906); both default to the production discovery layout resolvers and are overridden
+  // only by the dedicated test seam constructor below (hence non-final, like userService).
+  private Supplier<Path> auditLogPropertiesPath =
+      ReadOnlyConfigDomains::resolveAuditLogPropertiesPath;
+  private Supplier<Path> startupProcessManagerPropertiesPath =
+      ReadOnlyConfigDomains::resolveStartupProcessManagerPropertiesPath;
   // Durable audit history (#9190, merged in #9215).
   private final ConfigurationCatalogAuditStore auditStore;
 
@@ -474,6 +483,55 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         bootIdSupplier,
         nodeIdSupplier,
         log4j2XmlPath);
+  }
+
+  /**
+   * Full seam including the promoted audit-log / startup-process write targets (#9906): every
+   * argument of the log4j2 seam above, plus the two backing properties files (temp dirs in
+   * tests). {@code null} keeps the production discovery-layout resolver for that file.
+   */
+  ConfigurationCatalogAdaptor(
+      BooleanSupplier readChecker,
+      BooleanSupplier adminChecker,
+      Function<String, String> propertyLookup,
+      Supplier<Map<String, String>> configXmlLookup,
+      Supplier<Path> serverPropertiesPath,
+      Supplier<Path> configXmlPath,
+      BiConsumer<String, String> liveValueUpdater,
+      Consumer<ConfigurationChangeAudit> auditSink,
+      Supplier<String> actorSupplier,
+      Clock clock,
+      Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery,
+      Supplier<Path> pendingRestartPath,
+      Supplier<Instant> bootTimestampSupplier,
+      Supplier<String> bootIdSupplier,
+      Supplier<String> nodeIdSupplier,
+      Supplier<Path> log4j2XmlPath,
+      Supplier<Path> auditLogPropertiesPath,
+      Supplier<Path> startupProcessManagerPropertiesPath) {
+    this(
+        readChecker,
+        adminChecker,
+        propertyLookup,
+        configXmlLookup,
+        serverPropertiesPath,
+        configXmlPath,
+        liveValueUpdater,
+        auditSink,
+        actorSupplier,
+        clock,
+        readOnlyDiscovery,
+        pendingRestartPath,
+        bootTimestampSupplier,
+        bootIdSupplier,
+        nodeIdSupplier,
+        log4j2XmlPath);
+    if (auditLogPropertiesPath != null) {
+      this.auditLogPropertiesPath = auditLogPropertiesPath;
+    }
+    if (startupProcessManagerPropertiesPath != null) {
+      this.startupProcessManagerPropertiesPath = startupProcessManagerPropertiesPath;
+    }
   }
 
   /**
@@ -1459,7 +1517,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     PSProperties properties =
         Files.isRegularFile(target) ? new PSProperties(target.toString()) : new PSProperties();
     for (ImportPlan plan : plans) {
-      properties.setProperty(plan.row().getKey(), plan.normalizedValue());
+      properties.setProperty(
+          ConfigurationCatalog.rawPropertyKey(plan.definition()), plan.normalizedValue());
     }
     return ConfigurationCatalogFileStore.toBytes(properties);
   }
@@ -2823,9 +2882,10 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         Files.isRegularFile(target) ? new PSProperties(target.toString()) : new PSProperties();
     for (ResetPlan plan : plans) {
       if (plan.resetValue() == null) {
-        properties.remove(plan.row().getKey());
+        properties.remove(ConfigurationCatalog.rawPropertyKey(plan.definition()));
       } else {
-        properties.setProperty(plan.row().getKey(), plan.resetValue());
+        properties.setProperty(
+            ConfigurationCatalog.rawPropertyKey(plan.definition()), plan.resetValue());
       }
     }
     return ConfigurationCatalogFileStore.toBytes(properties);
@@ -2858,9 +2918,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       PSProperties properties =
           Files.isRegularFile(target) ? new PSProperties(target.toString()) : new PSProperties();
       if (value == null) {
-        properties.remove(definition.key());
+        properties.remove(ConfigurationCatalog.rawPropertyKey(definition));
       } else {
-        properties.setProperty(definition.key(), value);
+        properties.setProperty(ConfigurationCatalog.rawPropertyKey(definition), value);
       }
       ConfigurationCatalogFileStore.atomicWrite(
           target, ConfigurationCatalogFileStore.toBytes(properties), backup);
@@ -2880,7 +2940,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     }
     PSProperties properties = new PSProperties();
     properties.load(new ByteArrayInputStream(bytes));
-    return properties.getProperty(definition.key());
+    return properties.getProperty(ConfigurationCatalog.rawPropertyKey(definition));
   }
 
   private String extractFromXml(Document doc, ConfigurationCatalog.Definition definition) {
@@ -3100,9 +3160,14 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     Supplier<Path> supplier =
         isWritableLog4j2Level(definition)
             ? log4j2XmlPath
-            : ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())
-                ? configXmlPath
-                : serverPropertiesPath;
+            : ConfigurationCatalog.isWritablePromotedPropertiesKey(definition)
+                ? (ReadOnlyConfigDomains.SOURCE_AUDIT_LOG_PROPERTIES.equals(
+                        definition.sourceFile())
+                    ? auditLogPropertiesPath
+                    : startupProcessManagerPropertiesPath)
+                : ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())
+                    ? configXmlPath
+                    : serverPropertiesPath;
     Path target;
     try {
       target = supplier.get();
@@ -3593,6 +3658,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (ConfigurationCatalog.isCmsLog4j2LoggerLevelKey(key)) {
       return; // CMS log4j2 levels are re-discovered from log4j2.xml on every read (#9836).
     }
+    if (ConfigurationCatalog.isPromotedPropertiesCatalogKey(key)) {
+      return; // Promoted audit/startup keys are re-discovered from their files (#9906).
+    }
     ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
     if (definition != null
         && ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {
@@ -3630,17 +3698,23 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Map<String, String> xmlValues,
       Map<String, String> readOnlyRawValues) {
     String discovered = rawValue(definition, xmlValues, readOnlyRawValues);
-    if (!isWritableLog4j2Level(definition)) {
+    boolean promotedProperties = ConfigurationCatalog.isWritablePromotedPropertiesKey(definition);
+    if (!isWritableLog4j2Level(definition) && !promotedProperties) {
       return discovered;
     }
     try {
       Path target = targetPathFor(definition);
       if (target != null && Files.isRegularFile(target)) {
+        if (promotedProperties) {
+          // Same stale-snapshot hazard as log4j2 levels (#9906): re-read the raw property
+          // from the backing file under the lock instead of trusting discovery.
+          return extractValue(definition, Files.readAllBytes(target));
+        }
         return extractLog4j2Level(parseXml(target), definition);
       }
     } catch (IOException | RuntimeException e) {
       log.debug(
-          "Unable to re-read log4j2 level for {} under lock; using discovery value: {}",
+          "Unable to re-read promoted value for {} under lock; using discovery value: {}",
           definition.key(),
           e.getMessage());
     }
@@ -3659,11 +3733,13 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (definition.readOnly()) {
       return readOnlyRawValues != null ? readOnlyRawValues.get(definition.key()) : null;
     }
-    if (isWritableLog4j2Level(definition)) {
-      // Promoted CMS logger levels (#9836) are live-discovered from log4j2.xml, so their raw
-      // value comes from the discovery map exactly like the read-only domains above — never
-      // from the server.properties lookup. Locked write paths use {@link #rawValueLocked},
-      // which re-reads the level from disk under the lock instead of trusting this snapshot.
+    if (isWritableLog4j2Level(definition)
+        || ConfigurationCatalog.isWritablePromotedPropertiesKey(definition)) {
+      // Promoted CMS logger levels (#9836) and audit/startup properties keys (#9906) are
+      // live-discovered from their own files, so their raw value comes from the discovery
+      // map exactly like the read-only domains above — never from the server.properties
+      // lookup. Locked write paths use {@link #rawValueLocked}, which re-reads the value
+      // from disk under the lock instead of trusting this snapshot.
       return readOnlyRawValues != null ? readOnlyRawValues.get(definition.key()) : null;
     }
     if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {

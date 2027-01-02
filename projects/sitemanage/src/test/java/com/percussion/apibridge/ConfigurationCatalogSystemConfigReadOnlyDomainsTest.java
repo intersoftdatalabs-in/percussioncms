@@ -51,7 +51,10 @@ import org.junit.jupiter.api.io.TempDir;
  * {@code perc-auditlog.conf}, {@code rxlogger.properties}, {@code objectstore.properties},
  * {@code authtypes.properties} and the remaining {@code config.xml} sections ({@code PSXAcl},
  * {@code JdbcDriverConfigs}, {@code SecurityProviders}, {@code PSXSearchConfig/ResultProcessingExits})
- * surface as {@code readOnly=true}, Admin-only catalog entries. Credential-looking keys/values
+ * surface as {@code readOnly=true}, Admin-only catalog entries — except the promoted
+ * {@code audit-log.properties} / {@code startupProcessManager.properties} operator knobs, which
+ * are typed writable since #9906 (covered in {@link ConfigurationCatalogAuditStartupWritableTest}).
+ * Credential-looking keys/values
  * (object store login id/password, password-named keys, URL userinfo) are masked, missing optional
  * files degrade gracefully, XML is parsed XXE-safely, and writes/rollbacks/imports are rejected
  * without touching disk.
@@ -376,7 +379,8 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
     assertEquals("boolean", generateLog.getDataType());
     assertEquals("Audit", generateLog.getCategory());
     assertEquals("audit-log.properties", generateLog.getSourceFile());
-    assertTrue(generateLog.getReadOnly());
+    assertFalse(generateLog.getReadOnly(), "auditLog.generateLog is a promoted writable knob (#9906)");
+    assertTrue(adaptor.findEntryByKey("auditLog.login").getReadOnly(), "audit action mappings stay read-only (#9906)");
     assertEquals("ADMIN", generateLog.getVisibility());
     assertEquals(
         "Schedule/Publish/Page",
@@ -973,7 +977,7 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
     assertEquals("boolean", touchFiles.getDataType());
     assertEquals("Diagnostics", touchFiles.getCategory());
     assertEquals("startupProcessManager.properties", touchFiles.getSourceFile());
-    assertTrue(touchFiles.getReadOnly());
+    assertFalse(touchFiles.getReadOnly(), "startup flags are promoted writable (#9906)");
     assertEquals("ADMIN", touchFiles.getVisibility());
     assertFalse(touchFiles.getSecret());
     assertTrue(
@@ -1044,7 +1048,6 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
         List.of(
             "rxrepository.PWD",
             "rxrepository.DB_BACKEND",
-            "startupProcessManager.PSTouchFiles",
             "browserUiSettings.ContentActions.uiType")) {
       assertEquals(
           405,
@@ -1267,7 +1270,6 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
 
     for (String key :
         List.of(
-            "auditLog.generateLog",
             "percAuditlog.adduser",
             "rxlogger.log4j.rootLogger",
             "objectStore.driverType",

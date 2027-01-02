@@ -59,7 +59,10 @@ import org.w3c.dom.NodeList;
  * are discovered as typed writable enum entries ({@code OFF|FATAL|ERROR|WARN|INFO|DEBUG|TRACE|
  * ALL}, restart-required) that the adaptor writes back to {@code log4j2.xml} under lock with
  * backup/audit/rollback; appender paths in the CMS file and every DTS/Tomcat log4j2 entry stay
- * read-only.
+ * read-only. The same promotion applies (#9906) to the allowlisted operator knobs of {@code
+ * audit-log.properties} and {@code startupProcessManager.properties}: those keys are discovered
+ * typed writable (restart-required, shipped defaults retained on reset), while every other key
+ * in those two files stays read-only (see {@link ConfigurationCatalog#AUDIT_LOG_PROMOTED_RAW_KEYS}).
  *
  * <p>The outbound security &amp; publishing domains (#9237, Slice of #9029) extend the same
  * discovery to {@code allowedUrls.properties} / {@code blockedUrls.properties} (SSRF URL glob
@@ -2051,6 +2054,12 @@ final class ReadOnlyConfigDomains {
           Map.entry("fileName", "Audit log file name"),
           Map.entry("filePattern", "Audit log file date pattern"),
           Map.entry("extension", "Audit log file extension"),
+          Map.entry("DISABLED", "Disabled startup processes"),
+          Map.entry("RXFIX", "Startup RxFix processes"),
+          Map.entry("PSTouchFiles", "Touch web resources at startup"),
+          Map.entry("PSRemovePostEditionTasks", "Remove post-edition tasks at startup"),
+          Map.entry("PSImportCustCertificates", "Import customer certificates at startup"),
+          Map.entry("PSRotateSecureKey", "Rotate secure key at startup"),
           Map.entry("initiator_type_uri", "Initiator type URI"),
           Map.entry("target_type_uri", "Target type URI"),
           Map.entry("observer_type_uri", "Observer type URI"),
@@ -2242,13 +2251,14 @@ final class ReadOnlyConfigDomains {
       return;
     }
     if (isRegular(files.auditLogProperties())) {
-      addSystemPropertiesFile(
+      // Promoted operator knobs (#9906) are typed writable; action/URI mappings stay read-only.
+      addPromotedSystemPropertiesFile(
           files.auditLogProperties(),
           SOURCE_AUDIT_LOG_PROPERTIES,
           CATEGORY_AUDIT,
           "auditLog",
           "Audit log",
-          null,
+          ConfigurationCatalog.AUDIT_LOG_PROMOTED_RAW_KEYS,
           acc);
     }
     if (isRegular(files.percAuditlogConf())) {
@@ -2298,13 +2308,14 @@ final class ReadOnlyConfigDomains {
       addRxRepositoryProperties(files.rxrepositoryProperties(), acc);
     }
     if (isRegular(files.startupProcessManagerProperties())) {
-      addSystemPropertiesFile(
+      // Promoted startup flags/lists (#9906) are typed writable; any other key stays read-only.
+      addPromotedSystemPropertiesFile(
           files.startupProcessManagerProperties(),
           SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES,
           CATEGORY_DIAGNOSTICS,
           "startupProcessManager",
           "Startup process",
-          null,
+          ConfigurationCatalog.STARTUP_PROCESS_MANAGER_PROMOTED_RAW_KEYS,
           acc);
     }
     if (isRegular(files.tikaConfig())) {
@@ -3203,6 +3214,108 @@ final class ReadOnlyConfigDomains {
           alwaysSecretKeys,
           acc);
     }
+  }
+
+  /**
+   * Promoted variant of {@link #addSystemPropertiesFile} (#9906): allowlisted raw keys become
+   * typed writable entries (restart-required, shipped catalog default retained for
+   * reset-to-default, same secret heuristics as the read-only row they replace); every other
+   * key keeps the read-only row. Allowlisted keys absent from the file are still added as
+   * writable definitions with a null raw value (their effective value is the shipped default),
+   * so a hand-deleted or reset line stays editable/rollback-able instead of vanishing — the
+   * same retention the promoted log4j2 levels use for inherited loggers (#9836).
+   */
+  private static void addPromotedSystemPropertiesFile(
+      Path path,
+      String sourceFile,
+      String category,
+      String keyPrefix,
+      String label,
+      Set<String> promotedRawKeys,
+      Accumulator acc) {
+    Map<String, String> values = parseOrderedProperties(path);
+    Set<String> seen = new java.util.LinkedHashSet<>();
+    for (Map.Entry<String, String> entry : values.entrySet()) {
+      String rawKey = entry.getKey();
+      seen.add(rawKey);
+      if (promotedRawKeys.contains(rawKey)) {
+        String key = keyPrefix + "." + rawKey;
+        String value = entry.getValue() == null ? "" : entry.getValue();
+        boolean secret = looksSecretKey(key) || valueLooksCredentialBearing(value);
+        acc.add(
+            writableDef(
+                key,
+                systemDisplayName(keyPrefix, rawKey, label),
+                "Setting '"
+                    + rawKey
+                    + "' from "
+                    + sourceFile
+                    + ". Changing it backs up "
+                    + sourceFile
+                    + ", rewrites only this setting, and requires a restart to apply.",
+                category,
+                sourceFile,
+                promotedDataType(key, value),
+                ConfigurationCatalog.PROMOTED_PROPERTIES_DEFAULTS.get(key),
+                secret,
+                true,
+                ConfigurationCatalog.VISIBILITY_ADMIN),
+            value);
+      } else {
+        addSystemPropertyEntry(
+            sourceFile,
+            category,
+            keyPrefix,
+            rawKey,
+            systemDisplayName(keyPrefix, rawKey, label),
+            entry.getValue(),
+            null,
+            acc);
+      }
+    }
+    for (String rawKey : promotedRawKeys) {
+      if (!seen.contains(rawKey)) {
+        String key = keyPrefix + "." + rawKey;
+        acc.add(
+            writableDef(
+                key,
+                systemDisplayName(keyPrefix, rawKey, label),
+                "Setting '"
+                    + rawKey
+                    + "' from "
+                    + sourceFile
+                    + " (not present in the file; the shipped default applies). Setting it backs"
+                    + " up "
+                    + sourceFile
+                    + ", writes only this setting, and requires a restart to apply.",
+                category,
+                sourceFile,
+                promotedDataType(key, null),
+                ConfigurationCatalog.PROMOTED_PROPERTIES_DEFAULTS.get(key),
+                false,
+                true,
+                ConfigurationCatalog.VISIBILITY_ADMIN),
+            null);
+      }
+    }
+  }
+
+  /** Typed data type for a promoted audit-log/startup key (#9906); falls back to value inference. */
+  private static String promotedDataType(String catalogKey, String value) {
+    return switch (catalogKey) {
+      case "auditLog.generateLog",
+          "startupProcessManager.PSTouchFiles",
+          "startupProcessManager.PSRemovePostEditionTasks",
+          "startupProcessManager.PSImportCustCertificates",
+          "startupProcessManager.PSRotateSecureKey" -> "boolean";
+      case "auditLog.filePath" -> "path";
+      case "startupProcessManager.DISABLED",
+          "startupProcessManager.RXFIX" -> "list";
+      // Audit-log text knobs stay string-typed even when a value happens to look numeric
+      // (for example fileName=12345 must not become an integer editor).
+      case "auditLog.fileName", "auditLog.filePattern", "auditLog.extension" -> "string";
+      default -> dataTypeFor(value);
+    };
   }
 
   private static void addSystemPropertyEntry(
@@ -10153,10 +10266,11 @@ final class ReadOnlyConfigDomains {
   }
 
   /**
-   * Writable twin of {@link #readOnlyDef} (#9836): same shape, {@code readOnly=false}. Used only
-   * for the promoted CMS {@code log4j2.xml} logger levels; the shipped default stays null (a
-   * reset removes the explicit level, but discovery retains this definition with a null raw
-   * value — see {@code addLoggerLevelEntries}).
+   * Writable twin of {@link #readOnlyDef} (#9836): same shape, {@code readOnly=false}. Used for
+   * the promoted CMS {@code log4j2.xml} logger levels (shipped default null: a reset removes the
+   * explicit level, but discovery retains this definition with a null raw value — see {@code
+   * addLoggerLevelEntries}) and, via the overload below, the promoted audit-log/startup keys
+   * (#9906, shipped default retained so a reset rewrites the default value).
    */
   private static ConfigurationCatalog.Definition writableDef(
       String key,
@@ -10168,6 +10282,23 @@ final class ReadOnlyConfigDomains {
       boolean secret,
       boolean restartRequired,
       String visibility) {
+    return writableDef(
+        key, displayName, description, category, sourceFile, dataType, null, secret,
+        restartRequired, visibility);
+  }
+
+  /** Writable definition with an explicit shipped default (#9906 promoted properties keys). */
+  private static ConfigurationCatalog.Definition writableDef(
+      String key,
+      String displayName,
+      String description,
+      String category,
+      String sourceFile,
+      String dataType,
+      String defaultValue,
+      boolean secret,
+      boolean restartRequired,
+      String visibility) {
     return new ConfigurationCatalog.Definition(
         key,
         displayName,
@@ -10175,7 +10306,7 @@ final class ReadOnlyConfigDomains {
         category,
         sourceFile,
         dataType,
-        null,
+        defaultValue,
         secret,
         restartRequired,
         visibility,
@@ -10189,6 +10320,23 @@ final class ReadOnlyConfigDomains {
    */
   static Path resolveLog4j2XmlPath() {
     return firstExistingFile(log4j2Candidates());
+  }
+
+  /**
+   * Production write target for the promoted {@code audit-log.properties} keys (#9906): the first
+   * existing candidate in the {@code system/config} discovery layout order, or {@code null} when
+   * no deployed file is discoverable (the adaptor then fails the write cleanly).
+   */
+  static Path resolveAuditLogPropertiesPath() {
+    return firstExistingFile(systemConfigCandidates(SOURCE_AUDIT_LOG_PROPERTIES));
+  }
+
+  /**
+   * Production write target for the promoted {@code startupProcessManager.properties} keys
+   * (#9906): same resolution contract as {@link #resolveAuditLogPropertiesPath()}.
+   */
+  static Path resolveStartupProcessManagerPropertiesPath() {
+    return firstExistingFile(systemConfigCandidates(SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES));
   }
 
   private static String firstNonBlank(String... values) {
