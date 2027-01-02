@@ -43,6 +43,43 @@ export function siteNameFromFolderPath(folderPath: string | undefined | null): s
   return null;
 }
 
+/**
+ * Match a folder-derived site segment to the site's DB name (#9827).
+ * Folder segments use the display form with spaces ("Corporate
+ * Investments") while the site natural id (the form DAO site lookups
+ * and the legacy create-from-page write contract expect) uses
+ * underscores ("Corporate_Investments"). Exact name/id matches win;
+ * otherwise a name matching with spaces/underscores folded wins.
+ * Unmatched candidates return unchanged.
+ */
+export function matchSiteDbName(
+  candidate: string,
+  sites: readonly { id: string; name: string }[],
+): string {
+  const wanted = candidate.trim();
+  if (!wanted) {
+    return wanted;
+  }
+  const underscored = wanted.replace(/\s+/g, "_");
+  // Pass 1: exact DB name or site id. Pass 2: spaces/underscores folded.
+  for (const pass of ["exact", "folded"] as const) {
+    for (const site of sites ?? []) {
+      const name = site.name?.trim() ?? "";
+      if (!name) {
+        continue;
+      }
+      const hit =
+        pass === "exact"
+          ? name === wanted || site.id?.trim() === wanted
+          : name === underscored || name.replace(/_/g, " ") === wanted;
+      if (hit) {
+        return name;
+      }
+    }
+  }
+  return wanted;
+}
+
 function refId(ref: NamedObjectRef): string {
   return (
     ref.guid?.stringValue ||

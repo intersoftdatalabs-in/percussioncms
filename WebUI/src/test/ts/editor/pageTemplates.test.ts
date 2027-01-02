@@ -21,6 +21,7 @@ import { fetchTemplatesForSite } from "../../../main/ts/api/home/homeApi";
 import {
   isExplorerPageType,
   loadPageTemplates,
+  matchSiteDbName,
   siteNameFromFolderPath,
   templatesFromContentType,
 } from "../../../main/ts/editor/pageTemplates";
@@ -49,6 +50,35 @@ describe("pageTemplates", () => {
     expect(siteNameFromFolderPath("/Sites/Demo/Home")).toBe("Demo");
     expect(siteNameFromFolderPath("//Sites/Demo")).toBe("Demo");
     expect(siteNameFromFolderPath("/Folders/Assets")).toBeNull();
+  });
+
+  it("matches folder display names to DB site names (#9827)", () => {
+    const sites = [
+      { id: "0-9-303", name: "Corporate_Investments" },
+      { id: "0-9-301", name: "Enterprise_Investments" },
+    ];
+    // Folder segment is the display form; DB natural id underscores it.
+    expect(matchSiteDbName("Corporate Investments", sites)).toBe(
+      "Corporate_Investments",
+    );
+    // Exact DB name and site id pass through.
+    expect(matchSiteDbName("Corporate_Investments", sites)).toBe(
+      "Corporate_Investments",
+    );
+    expect(matchSiteDbName("0-9-301", sites)).toBe("Enterprise_Investments");
+    // Exact matches beat folded matches regardless of catalog order.
+    expect(
+      matchSiteDbName("Corporate Investors", [
+        { id: "1", name: "Corporate_Investors" },
+        { id: "2", name: "Corporate Investors" },
+      ]),
+    ).toBe("Corporate Investors");
+    // Unmatched candidates return unchanged; blanks stay blank.
+    expect(matchSiteDbName("Nowhere", sites)).toBe("Nowhere");
+    expect(matchSiteDbName("  ", sites)).toBe("");
+    expect(matchSiteDbName("Corporate Investments", [])).toBe(
+      "Corporate Investments",
+    );
   });
 
   it("maps allowed template refs", () => {

@@ -35,6 +35,15 @@ import type { PageLayoutStyleOverridesWire } from "../../../main/ts/api/pages/pa
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
 
+const { listPageTemplateSitesMock } = vi.hoisted(() => ({
+  listPageTemplateSitesMock: vi.fn(async () => [] as { id: string; name: string }[]),
+}));
+vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/design/pageTemplateLayoutApi")>();
+  return { ...actual, listPageTemplateSites: listPageTemplateSitesMock };
+});
+
 const pageFields: ItemEditorFields = {
   contentId: "42",
   contentType: "percPage",
@@ -199,6 +208,54 @@ describe("AssemblyHost create template from page (#9802)", () => {
     // Identity, not name alone: a same-named template on another site
     // must never be the one Design opens (#9802 Erlang BLOCK).
     expect(openLink.getAttribute("href")).toContain("templateId=99");
+  });
+
+  it("sends the catalog DB site name when only the folder display name is known (#9827)", async () => {
+    // Live folder segment is the display form "Corporate Investments";
+    // the DAO write contract needs the DB natural id
+    // "Corporate_Investments" (underscore-miss NPEd PSTemplateDao.save).
+    listPageTemplateSitesMock.mockResolvedValue([
+      { id: "0-9-303", name: "Corporate_Investments" },
+    ]);
+    const createTemplateFromPage = vi
+      .fn()
+      .mockResolvedValue({ id: "99", name: "FromPageTpl" });
+    const folderContext: PageOverrideContext = {
+      page: {
+        ...pageDocument(),
+        siteName: "",
+        folderPath: "//Sites/Corporate Investments/Home",
+      },
+      theme: "perc-default",
+    };
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        createTemplateFromPage,
+        loadPageOverrides: vi.fn().mockResolvedValue(folderContext),
+      }),
+    );
+    await awaitHost();
+    await openCreateDialog();
+
+    fireEvent.change(screen.getByTestId("assembly-create-from-page-name"), {
+      target: { value: "FromPageTpl" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-create-from-page-confirm"));
+
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/Template FromPageTpl created from this page/);
+    });
+    expect(createTemplateFromPage).toHaveBeenCalledWith({
+      pageId: "42",
+      siteId: "Corporate_Investments",
+      templateName: "FromPageTpl",
+    });
+    listPageTemplateSitesMock.mockResolvedValue([]);
   });
 
   it("clears transferred head fields in a later save when the post-create refresh fails (#9802 Erlang BLOCK)", async () => {
