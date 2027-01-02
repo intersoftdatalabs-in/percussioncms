@@ -65,17 +65,20 @@
  * REST — paging stays client-side within the loaded page.</p>
  *
  * <p>#5881: a Columns visibility menu toggles the resolved display-format
- * columns per operator, persisted client-side in {@code localStorage}
- * (no new REST — the server Columns overlay in
- * {@link ExplorerListColumnsPanel} is untouched). At least one column
- * always stays visible; selection, arrow-key navigation, and sorting
- * keep working with hidden columns.</p>
+ * columns per operator, persisted locally in {@code localStorage} as the
+ * fast initial cache / offline fallback and synced per authenticated user
+ * through {@code PreferenceResource} ({@code /services/preferences}, #9920;
+ * the server Columns overlay in {@link ExplorerListColumnsPanel} is
+ * untouched). At least one column always stays visible; selection,
+ * arrow-key navigation, and sorting keep working with hidden columns.</p>
  *
  * <p>#5883: a row-density switch (comfortable/compact) above the list
- * changes row metrics per operator, persisted client-side in
- * {@code localStorage} (no new REST). Density is styling only — row
- * identity, roving-tabindex navigation, and screen-reader positions
- * are identical in both densities.</p>
+ * changes row metrics per operator, persisted locally in
+ * {@code localStorage} and synced per authenticated user through
+ * {@code /services/preferences} (#9920), with a "Reset to default" view
+ * action clearing both server and local preferences. Density is styling
+ * only — row identity, roving-tabindex navigation, and screen-reader
+ * positions are identical in both densities.</p>
  *
  * <p>#6079: an Export CSV button above the list downloads the current
  * view — the displayed rows in display order with the visible columns
@@ -476,10 +479,10 @@ const favoriteButtonStyle: React.CSSProperties = {
 };
 
 /**
- * Per-operator hidden-column storage key for the detail-list column
- * visibility menu (#5881). Client-side only ({@code localStorage}) —
- * the server Columns overlay ({@code ExplorerListColumnsPanel}) keeps
- * its own per-folder REST persistence and is untouched.
+ * Per-operator hidden-column local cache key for the detail-list column
+ * visibility menu (#5881), synced to {@code /services/preferences} (#9920).
+ * The server Columns overlay ({@code ExplorerListColumnsPanel}) keeps its
+ * own per-folder REST persistence and is untouched.
  */
 export const DETAIL_COLUMN_VISIBILITY_STORAGE_KEY =
   "perc.explorer.detailColumns.hidden.v1";
@@ -604,9 +607,8 @@ export function toggleHiddenDetailColumn(
 export type DetailDensity = "comfortable" | "compact";
 
 /**
- * Per-operator row-density storage key (#5883). Client-side only
- * ({@code localStorage}) — zero new REST, like the column-visibility
- * key above.
+ * Per-operator row-density local cache key (#5883), synced to
+ * {@code /services/preferences} (#9920) like the column-visibility key.
  */
 export const DETAIL_DENSITY_STORAGE_KEY = "perc.explorer.detailDensity.v1";
 
@@ -660,10 +662,10 @@ export function saveDetailDensity(density: DetailDensity): void {
 }
 
 /**
- * Per-operator detail-list column widths (#8115, parent #4530).
- * Client-side only ({@code localStorage}), keyed by column id — zero
- * new REST, like the visibility and density keys above. Widths are in
- * CSS pixels; a missing entry means automatic width.
+ * Per-operator detail-list column widths (#8115, parent #4530), keyed by
+ * column id; cached in {@code localStorage} and synced per authenticated
+ * user via {@code /services/preferences} (#9920). Widths are in CSS
+ * pixels; a missing entry means automatic width.
  */
 export const DETAIL_COLUMN_WIDTHS_STORAGE_KEY =
   "perc.explorer.detailColumnWidths.v1";
@@ -771,6 +773,48 @@ export function saveDetailColumnWidths(widths: DetailColumnWidths): void {
 }
 
 /**
+ * Debounce for server preference writes (#9920, parent #4530). Local
+ * storage stays synchronous; server PUTs coalesce bursts (column toggles,
+ * pointer-drag resizes, density flips) into one write per steady state.
+ */
+export const DETAIL_PREFERENCE_SAVE_DEBOUNCE_MS = 500;
+
+/** The three server-backed detail view preferences. */
+export type DetailViewPreferences = {
+  hiddenColumns: DetailColumnId[];
+  density: DetailDensity;
+  columnWidths: DetailColumnWidths;
+};
+
+/** Stable comparison/sync snapshot of {@link DetailViewPreferences}. */
+export function serializeDetailViewPreferences(
+  prefs: DetailViewPreferences,
+): string {
+  return JSON.stringify({
+    hiddenColumns: [...prefs.hiddenColumns],
+    density: prefs.density,
+    columnWidths: { ...prefs.columnWidths },
+  });
+}
+
+/**
+ * Remove the three local preference keys ("Reset view defaults", #9920).
+ * {@code localStorage} is the fast cache / offline fallback; the reset
+ * action clears it alongside the server DELETE calls.
+ */
+export function clearDetailViewLocalStorage(): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(DETAIL_COLUMN_VISIBILITY_STORAGE_KEY);
+      localStorage.removeItem(DETAIL_DENSITY_STORAGE_KEY);
+      localStorage.removeItem(DETAIL_COLUMN_WIDTHS_STORAGE_KEY);
+    }
+  } catch {
+    /* private mode: nothing persisted locally */
+  }
+}
+
+/**
  * Next widths with one column resized. Pure so Vitest can drive it
  * without rendering.
  */
@@ -864,6 +908,16 @@ import {
   theadStyle,
 } from "./styles";
 import { EXPLORER_MSG } from "./messages";
+import { useSpaBootstrapOptional } from "../app/bootstrap/BootstrapContext";
+import {
+  EXPLORER_COLUMN_WIDTHS_PREF,
+  EXPLORER_DENSITY_PREF,
+  EXPLORER_HIDDEN_COLUMNS_PREF,
+  clearExplorerViewPreferences,
+  loadExplorerViewPreferences,
+  saveExplorerViewPreferences,
+  type ExplorerViewPreferenceValues,
+} from "../api/contentExplorer/preferencesApi";
 
 const PAGE_SIZE = 50;
 
@@ -1115,47 +1169,215 @@ export function DetailList({
    */
   const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
   /**
-   * Operator-hidden display-format columns, persisted client-side in
-   * localStorage with zero new REST (#5881). Applies to the resolved
-   * base columns (format order); the server Columns overlay is
-   * untouched.
+   * Initial view preferences (#9920): localStorage is the fast initial
+   * cache so the grid renders the operator's last layout immediately, and
+   * remains the offline fallback when `/services/preferences` is
+   * unreachable. The server read below may override these values.
    */
-  const [hiddenColumns, setHiddenColumns] = useState<DetailColumnId[]>(() =>
-    loadHiddenDetailColumns(),
+  const initialViewPrefs = useMemo<DetailViewPreferences>(
+    () => ({
+      hiddenColumns: loadHiddenDetailColumns(),
+      density: loadDetailDensity(),
+      columnWidths: loadDetailColumnWidths(),
+    }),
+    [],
+  );
+  /**
+   * Operator-hidden display-format columns (#5881), cached locally and
+   * synced per authenticated user via `/services/preferences` (#9920).
+   * Applies to the resolved base columns (format order); the server
+   * Columns overlay is untouched.
+   */
+  const [hiddenColumns, setHiddenColumns] = useState<DetailColumnId[]>(
+    initialViewPrefs.hiddenColumns,
   );
 
-  // Persist visibility choices as they change; storage failures stay
-  // session-local (see saveHiddenDetailColumns).
+  // Persist visibility choices locally as they change; storage failures
+  // stay session-local (see saveHiddenDetailColumns).
   useEffect(() => {
     saveHiddenDetailColumns(hiddenColumns);
   }, [hiddenColumns]);
   /**
-   * Operator row density, persisted client-side in localStorage with
-   * zero new REST (#5883). Styling only — rows, selection, keyboard
-   * navigation, and announcements are identical in both densities.
+   * Operator row density (#5883), cached locally and synced per
+   * authenticated user via `/services/preferences` (#9920). Styling only —
+   * rows, selection, keyboard navigation, and announcements are identical
+   * in both densities.
    */
-  const [density, setDensity] = useState<DetailDensity>(() =>
-    loadDetailDensity(),
+  const [density, setDensity] = useState<DetailDensity>(
+    initialViewPrefs.density,
   );
 
-  // Persist density choices as they change; storage failures stay
+  // Persist density choices locally as they change; storage failures stay
   // session-local (see saveDetailDensity).
   useEffect(() => {
     saveDetailDensity(density);
   }, [density]);
   /**
-   * Operator column widths, persisted client-side in localStorage with
-   * zero new REST (#8115). Missing entries render at automatic width.
+   * Operator column widths (#8115), cached locally and synced per
+   * authenticated user via `/services/preferences` (#9920). Missing
+   * entries render at automatic width.
    */
-  const [columnWidths, setColumnWidths] = useState<DetailColumnWidths>(() =>
-    loadDetailColumnWidths(),
+  const [columnWidths, setColumnWidths] = useState<DetailColumnWidths>(
+    initialViewPrefs.columnWidths,
   );
 
-  // Persist width choices as they change; storage failures stay
+  // Persist width choices locally as they change; storage failures stay
   // session-local (see saveDetailColumnWidths).
   useEffect(() => {
     saveDetailColumnWidths(columnWidths);
   }, [columnWidths]);
+
+  /**
+   * Server-backed view preference sync (#9920, parent #4530). The thin
+   * typed client wraps the public PreferenceResource
+   * (`/services/preferences`). The SPA bootstrap user name identifies the
+   * signed-in operator; when bootstrap is absent (unit renders / embedded
+   * hosts) sync stays local-only.
+   */
+  const spaBootstrap = useSpaBootstrapOptional();
+  const preferenceUserName = (spaBootstrap?.userName ?? "").trim();
+  const [prefsReady, setPrefsReady] = useState(false);
+  const [resetNonce, setResetNonce] = useState(0);
+  const initialPrefsSerialized = useRef(
+    serializeDetailViewPreferences(initialViewPrefs),
+  );
+  const currentPrefsSerialized = useRef(
+    serializeDetailViewPreferences(initialViewPrefs),
+  );
+  const lastPersistedPrefsSerialized = useRef(
+    serializeDetailViewPreferences(initialViewPrefs),
+  );
+  currentPrefsSerialized.current = serializeDetailViewPreferences({
+    hiddenColumns,
+    density,
+    columnWidths,
+  });
+
+  // Hydrate from the server once the signed-in user is known. Server
+  // values override localStorage only when the operator has not already
+  // changed a setting while the read was in flight; a failed/offline read
+  // keeps the local cache so navigation is never blocked.
+  useEffect(() => {
+    let cancelled = false;
+    if (!preferenceUserName) {
+      setPrefsReady(true);
+      return () => {
+        cancelled = true;
+      };
+    }
+    loadExplorerViewPreferences()
+      .then((stored) => {
+        if (cancelled) return;
+        const untouched =
+          currentPrefsSerialized.current === initialPrefsSerialized.current;
+        const hasServer =
+          stored[EXPLORER_HIDDEN_COLUMNS_PREF] !== undefined ||
+          stored[EXPLORER_DENSITY_PREF] !== undefined ||
+          stored[EXPLORER_COLUMN_WIDTHS_PREF] !== undefined;
+        if (untouched && hasServer) {
+          const next: DetailViewPreferences = {
+            hiddenColumns:
+              stored[EXPLORER_HIDDEN_COLUMNS_PREF] !== undefined
+                ? parseHiddenDetailColumns(stored[EXPLORER_HIDDEN_COLUMNS_PREF])
+                : initialViewPrefs.hiddenColumns,
+            density:
+              stored[EXPLORER_DENSITY_PREF] !== undefined
+                ? parseDetailDensity(stored[EXPLORER_DENSITY_PREF])
+                : initialViewPrefs.density,
+            columnWidths:
+              stored[EXPLORER_COLUMN_WIDTHS_PREF] !== undefined
+                ? parseDetailColumnWidths(
+                    stored[EXPLORER_COLUMN_WIDTHS_PREF],
+                  )
+                : initialViewPrefs.columnWidths,
+          };
+          const nextSerialized = serializeDetailViewPreferences(next);
+          lastPersistedPrefsSerialized.current = nextSerialized;
+          currentPrefsSerialized.current = nextSerialized;
+          // Mirror the server values into the local fast cache.
+          saveHiddenDetailColumns(next.hiddenColumns);
+          saveDetailDensity(next.density);
+          saveDetailColumnWidths(next.columnWidths);
+          setHiddenColumns(next.hiddenColumns);
+          setDensity(next.density);
+          setColumnWidths(next.columnWidths);
+        }
+        setPrefsReady(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // Offline / preference read failed: keep the localStorage cache
+        // and let the Explorer continue normally.
+        setPrefsReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [preferenceUserName, initialViewPrefs]);
+
+  // Debounced server persistence (#9920): any operator change after the
+  // server read settles PUTs the values, coalescing bursts (column
+  // toggles, resize drags, density flips) into one write. localStorage
+  // already holds the change, so a failed/offline PUT never blocks the
+  // grid.
+  useEffect(() => {
+    if (!prefsReady || !preferenceUserName) {
+      return;
+    }
+    const snapshot = currentPrefsSerialized.current;
+    if (snapshot === lastPersistedPrefsSerialized.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      lastPersistedPrefsSerialized.current = snapshot;
+      const payload: ExplorerViewPreferenceValues = {
+        [EXPLORER_HIDDEN_COLUMNS_PREF]: JSON.stringify(hiddenColumns),
+        [EXPLORER_DENSITY_PREF]: JSON.stringify(density),
+        [EXPLORER_COLUMN_WIDTHS_PREF]: JSON.stringify(columnWidths),
+      };
+      void saveExplorerViewPreferences(payload, preferenceUserName).catch(
+        () => {
+          /* offline: localStorage cache keeps the change session-local */
+        },
+      );
+    }, DETAIL_PREFERENCE_SAVE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [
+    hiddenColumns,
+    density,
+    columnWidths,
+    prefsReady,
+    preferenceUserName,
+  ]);
+
+  // "Reset view defaults" (#9920): remove the local keys after the state
+  // effects above have repainted defaults so the cache is truly cleared
+  // instead of rewritten with default values.
+  useEffect(() => {
+    if (resetNonce > 0) {
+      clearDetailViewLocalStorage();
+    }
+  }, [resetNonce]);
+
+  const resetViewDefaults = useCallback(() => {
+    const defaults: DetailViewPreferences = {
+      hiddenColumns: [],
+      density: "comfortable",
+      columnWidths: {},
+    };
+    const serialized = serializeDetailViewPreferences(defaults);
+    lastPersistedPrefsSerialized.current = serialized;
+    currentPrefsSerialized.current = serialized;
+    setHiddenColumns(defaults.hiddenColumns);
+    setDensity(defaults.density);
+    setColumnWidths(defaults.columnWidths);
+    setResetNonce((n) => n + 1);
+    if (preferenceUserName) {
+      void clearExplorerViewPreferences(preferenceUserName).catch(() => {
+        /* offline: local reset already applied */
+      });
+    }
+  }, [preferenceUserName]);
   /**
    * Synchronous mirror of the widths state for the pointer-drag
    * handlers (#8115). State updaters do not run synchronously under
@@ -1944,6 +2166,22 @@ export function DetailList({
           style={detailColumnsToggleButtonStyle}
         >
           {message(EXPLORER_MSG.DETAIL_EXPORT_CSV)}
+        </button>
+        {/*
+          * Reset view defaults (#9920): clears column visibility, column
+          * widths, and row density on the server (`/services/preferences`)
+          * and in localStorage. Reuses the translated "Reset to default"
+          * label (no new i18n key).
+          */}
+        <button
+          type="button"
+          data-testid="detail-reset-view-defaults"
+          aria-label={message(EXPLORER_MSG.LIST_COLUMNS_RESET)}
+          title={message(EXPLORER_MSG.LIST_COLUMNS_RESET)}
+          onClick={resetViewDefaults}
+          style={detailColumnsToggleButtonStyle}
+        >
+          {message(EXPLORER_MSG.LIST_COLUMNS_RESET)}
         </button>
         {columnsMenuOpen ? (
           <div

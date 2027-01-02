@@ -29,6 +29,7 @@ import com.percussion.services.legacy.IPSCmsObjectMgr;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.system.utils.PSSiteManageBean;
 import jakarta.ws.rs.NotFoundException;
+import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,7 +40,39 @@ public class PreferencesAdaptor implements IPreferenceAdaptor {
 
   private static final Logger log = LogManager.getLogger(PreferencesAdaptor.class);
 
-  @Autowired private IPSCmsObjectMgr objectMgr;
+  /** Resource defaults applied on save when category/context are blank. */
+  private static final String DEFAULT_CATEGORY = "sys_preferences";
+
+  private static final String DEFAULT_CONTEXT = "private";
+
+  private final IPSCmsObjectMgr objectMgr;
+  private final Supplier<PSUserSession> sessionSupplier;
+
+  /** Default constructor for servlet / Spring instantiation. */
+  public PreferencesAdaptor() {
+    this(null, PreferencesAdaptor::currentSession);
+  }
+
+  /**
+   * Test / explicit-wiring constructor.
+   *
+   * @param objectMgr CMS object manager used for preference persistence
+   */
+  @Autowired
+  PreferencesAdaptor(IPSCmsObjectMgr objectMgr) {
+    this(objectMgr, PreferencesAdaptor::currentSession);
+  }
+
+  /**
+   * Test / explicit-wiring constructor with a session supplier.
+   *
+   * @param objectMgr CMS object manager used for preference persistence
+   * @param sessionSupplier supplies the current user session
+   */
+  PreferencesAdaptor(IPSCmsObjectMgr objectMgr, Supplier<PSUserSession> sessionSupplier) {
+    this.objectMgr = objectMgr;
+    this.sessionSupplier = sessionSupplier;
+  }
 
   @Override
   public UserPreferenceList getAllUserPreferences() {
@@ -91,18 +124,50 @@ public class PreferencesAdaptor implements IPreferenceAdaptor {
     return ApiUtils.convertPSPersistentProperty(p);
   }
 
+  /**
+   * Delete a stored preference for the signed-in user.
+   *
+   * <p>The old check used {@code session.getUserProperties().contains(pref)}: the
+   * session cache only holds {@code sys_session} properties, and
+   * {@code PSPersistentProperty.equals(UserPreference)} is always false — so DELETE
+   * always returned 404 and preference keys could never be cleared (Content Explorer
+   * "Reset view defaults", #9920). Match the persisted row by name (case-insensitive,
+   * like {@link #loadPreference}), category, and context, then delete that attached row.
+   */
   @Override
   public void deletePreference(UserPreference pref) {
-    var session = getSession();
-    if (session.getUserProperties().contains(pref)) {
-      objectMgr.deletePersistentProperty(ApiUtils.convertUserPreference(pref));
-    } else {
+    if (pref == null || pref.getName() == null || pref.getName().trim().isEmpty()) {
       throw new NotFoundException();
     }
+    var session = getSession();
+    String expectedName = pref.getName().trim();
+    String expectedCategory = normalizeOrDefault(pref.getCategory(), DEFAULT_CATEGORY);
+    String expectedContext = normalizeOrDefault(pref.getContext(), DEFAULT_CONTEXT);
+    var userPrefs =
+        objectMgr.findPersistentPropertiesByName(session.getRealAuthenticatedUserEntry());
+    var match =
+        userPrefs.stream()
+            .filter(p -> p.getName() != null && p.getName().equalsIgnoreCase(expectedName))
+            .filter(
+                p -> normalizeOrDefault(p.getCategory(), DEFAULT_CATEGORY).equals(expectedCategory))
+            .filter(p -> normalizeOrDefault(p.getContext(), DEFAULT_CONTEXT).equals(expectedContext))
+            .findFirst();
+    if (match.isEmpty()) {
+      throw new NotFoundException();
+    }
+    objectMgr.deletePersistentProperty(match.get());
+  }
+
+  private static String normalizeOrDefault(String value, String fallback) {
+    return value == null || value.trim().isEmpty() ? fallback : value.trim();
+  }
+
+  private static PSUserSession currentSession() {
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    return req.getUserSession();
   }
 
   private PSUserSession getSession() {
-    PSRequest req = PSSecurityFilter.getCurrentRequest();
-    return req.getUserSession();
+    return sessionSupplier.get();
   }
 }

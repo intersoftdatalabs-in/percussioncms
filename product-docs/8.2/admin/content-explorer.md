@@ -1828,9 +1828,11 @@ and keeps the selected row and any checked rows. The sorted header shows an arro
 
 **Column visibility** — the **Column visibility** button above the detail list opens a
 menu of the currently resolved columns (Name, Type, Path, and any display-format extras).
-Unchecking a column hides its header and cells for this operator only; the choice is
-remembered in the browser across reloads. At least one column always stays visible —
-the last visible checkbox locks on. Hiding columns sends no server request and does not
+Unchecking a column hides its header and cells for this operator only. The choice is
+cached in the browser for a fast first paint and synced per signed-in user through the
+preference API (`/Rhythmyx/services/preferences`, category `content_explorer`), so a
+fresh browser or another device for the same user restores the columns. At least one
+column always stays visible — the last visible checkbox locks on. Hiding columns does not
 touch the shared **Columns** field overlay above; sorting, row selection, and arrow-key
 navigation keep working with hidden columns.
 
@@ -1838,16 +1840,27 @@ navigation keep working with hidden columns.
 trailing edge. Drag the handle with the pointer, or focus it and press **Left arrow**
 / **Right arrow** to shrink or grow the column (hold **Shift** for larger steps);
 **Home** resets the column to automatic width. Widths clamp to a minimum so columns
-stay usable, and each operator's widths are remembered in the browser across reloads.
-Resizing sends no server request and does not change the shared **Columns** overlay;
-clearing the browser storage returns every column to automatic width.
+stay usable, and each operator's widths are cached in the browser and synced to the
+same per-user preference API so they restore in a fresh browser session. Resizing does
+not change the shared **Columns** overlay.
 
 **Row density** — the **Comfortable** / **Compact** switch above the detail list
-changes row spacing for this operator only; the choice is remembered in the
-browser across reloads. Compact rows use tighter padding and smaller type so more
-rows fit on small screens. Density is display-only: it sends no server request,
-and row selection, sorting, arrow-key navigation, and screen-reader row
+changes row spacing for this operator only; the choice is cached in the browser and
+synced through the per-user preference API like column visibility and widths. Compact
+rows use tighter padding and smaller type so more rows fit on small screens. Density is
+display-only, and row selection, sorting, arrow-key navigation, and screen-reader row
 positions work the same in both densities.
+
+**Reset view defaults** — the **Reset to default** button above the detail list clears
+this user's column visibility, column widths, and row density: every column shows again,
+widths return to automatic, and density returns to **Comfortable**. It clears both the
+cached browser values and the stored server preferences (`DELETE` on
+`/Rhythmyx/services/preferences/` for the three Explorer view keys).
+
+**Offline and failed preference calls** — the browser cache is the fast initial value
+and the offline fallback. If the preference read fails, the detail list keeps using the
+cached layout; if a write fails, the change still applies and stays usable for the
+session. Neither failure blocks folder navigation or list rendering.
 
 **Export current view** — the **Export CSV** button above the detail list
 downloads the rows on screen as a CSV file (built in the browser; no
