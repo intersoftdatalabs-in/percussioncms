@@ -367,7 +367,7 @@ test.describe("SSO login page, break-glass, and linking (#8981)", () => {
         page.getByTestId(`perc-profile-sso-link-row-${providerId}`),
       ).toHaveCount(0, { timeout: 15_000 });
     } finally {
-      await page.close().catch(() => {});
+      await page.close();
     }
   });
 });
