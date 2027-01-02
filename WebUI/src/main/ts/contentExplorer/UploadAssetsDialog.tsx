@@ -107,6 +107,11 @@ export function UploadAssetsDialog({
   } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const startRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const wasRunningRef = useRef(running);
   const abortRef = useRef<AbortController | null>(null);
   const entriesRef = useRef<UploadQueueEntry[]>([]);
   const mountedRef = useRef(true);
@@ -207,6 +212,41 @@ export function UploadAssetsDialog({
   const hasQueued = entries.some((entry) => entry.status === "queued");
   const hasRetryable = entries.some(isUploadRetryable);
   const locked = Boolean(busy) && !running;
+
+  // Keep keyboard focus stable across the running-state button swap (#9940
+  // Codex [P2]): Start/Retry/Close unmount when a run starts and Cancel
+  // unmounts when it ends, which would drop focus to <body>. When focus was
+  // lost with the unmounted control, move it to the logical successor
+  // (Cancel while running; Retry, then Start, then Close when idle) so the
+  // operator can keep tabbing / cancel without hunting from the top.
+  useEffect(() => {
+    if (wasRunningRef.current === running) {
+      return;
+    }
+    wasRunningRef.current = running;
+    const root = rootRef.current;
+    const active = document.activeElement;
+    if (
+      root &&
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      root.contains(active) &&
+      !active.hasAttribute("disabled")
+    ) {
+      return;
+    }
+    let successor: HTMLButtonElement | null = null;
+    if (running) {
+      successor = cancelRef.current;
+    } else if (hasRetryable) {
+      successor = retryRef.current;
+    } else if (hasQueued && !locked) {
+      successor = startRef.current;
+    } else {
+      successor = closeRef.current;
+    }
+    successor?.focus();
+  }, [running, hasRetryable, hasQueued, locked]);
 
   return (
     <div
@@ -373,6 +413,7 @@ export function UploadAssetsDialog({
         >
           {running ? (
             <button
+              ref={cancelRef}
               type="button"
               data-testid="explorer-upload-cancel"
               onClick={() => abortRef.current?.abort()}
@@ -383,6 +424,7 @@ export function UploadAssetsDialog({
             <>
               {hasRetryable ? (
                 <button
+                  ref={retryRef}
                   type="button"
                   data-testid="explorer-upload-retry"
                   disabled={counts.pending > 0 ? false : locked}
@@ -392,6 +434,7 @@ export function UploadAssetsDialog({
                 </button>
               ) : null}
               <button
+                ref={startRef}
                 type="button"
                 data-testid="explorer-upload-start"
                 disabled={!hasQueued || locked}
@@ -400,6 +443,7 @@ export function UploadAssetsDialog({
                 {message(EXPLORER_MSG.UPLOAD_FILES)}
               </button>
               <button
+                ref={closeRef}
                 type="button"
                 data-testid="explorer-upload-close"
                 disabled={locked}

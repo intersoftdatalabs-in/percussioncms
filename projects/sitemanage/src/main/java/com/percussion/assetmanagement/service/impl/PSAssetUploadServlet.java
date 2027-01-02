@@ -18,6 +18,7 @@
 
 package com.percussion.assetmanagement.service.impl;
 
+import com.percussion.assetmanagement.data.PSAbstractAssetRequest.AssetType;
 import com.percussion.assetmanagement.data.PSAsset;
 import com.percussion.security.SecureStringUtils;
 import com.percussion.security.error.PSExceptionUtils;
@@ -212,11 +213,28 @@ public class PSAssetUploadServlet extends HttpServlet {
             writeConflictResponse(response, fileName, existing.getName());
             return;
           }
+          // Derive the binary type from the EXISTING asset's stored type, never from the
+          // incoming request classification (#9940 Codex [P2]): updateBinaryAsset picks the
+          // fieldBase ("img" vs "item_file_attachment") from the request type, so an incoming
+          // FILE classification for a percImageAsset (or vice versa) silently no-ops / writes
+          // the wrong field. An existing asset's content type is immutable, so its stored
+          // type is authoritative. A genuinely conflicting incoming classification — a
+          // non-binary extracted type (html/richtext/simpletext), which cannot replace
+          // binary contents — surfaces as an explicit 409 instead of a silent no-op.
+          AssetType existingType = assetTypeForExistingAsset(existing);
+          AssetType incomingType = PSAssetCreator.getAssetType(assetType);
+          if (existingType == null
+              || (incomingType != null
+                  && incomingType != AssetType.FILE
+                  && incomingType != AssetType.IMAGE)) {
+            writeConflictResponse(response, fileName, existing.getName());
+            return;
+          }
           newAsset =
               assetCreator.overwriteAsset(
                   folderpath,
                   existing.getId(),
-                  PSAssetCreator.getAssetType(assetType),
+                  existingType,
                   part.getInputStream(),
                   fileName,
                   approveOnUpload);
@@ -250,6 +268,28 @@ public class PSAssetUploadServlet extends HttpServlet {
           "Upload failed due to an unexpected server error.",
           HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
     }
+  }
+
+  /**
+   * Maps an existing binary asset's stored content type to the binary {@link AssetType} its
+   * overwrite must use, so {@code updateBinaryAsset} writes the field belonging to that asset's
+   * own type.
+   *
+   * @param existing the loaded existing asset, may be {@code null}.
+   * @return {@link AssetType#IMAGE} for {@code percImageAsset}, {@link AssetType#FILE} for {@code
+   *     percFileAsset}, or {@code null} for any other/missing type.
+   */
+  static AssetType assetTypeForExistingAsset(PSAsset existing) {
+    if (existing == null || existing.getType() == null) {
+      return null;
+    }
+    if ("percImageAsset".equals(existing.getType())) {
+      return AssetType.IMAGE;
+    }
+    if ("percFileAsset".equals(existing.getType())) {
+      return AssetType.FILE;
+    }
+    return null;
   }
 
   private static boolean isOverwritableAsset(PSAsset asset) {

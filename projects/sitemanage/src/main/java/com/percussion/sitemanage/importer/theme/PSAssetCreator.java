@@ -136,13 +136,41 @@ public class PSAssetCreator {
    * @return the existing asset summary, or {@code null} if none exists.
    * @throws IPSAssetService.PSAssetServiceException when the lookup fails.
    */
+  /**
+   * Strips every trailing {@code '/'} from a CMS logical folder path with a char-wise scan (no
+   * regex, so uncontrolled upload input cannot trigger backtracking — CodeQL {@code
+   * java/polynomial-redos}, PR #9940).
+   *
+   * <p>Semantics match the former {@code replaceAll("/+$", "")} exactly, with the caller's
+   * empty-to-root mapping applied afterwards: {@code "/Assets/uploads///"} becomes {@code
+   * "/Assets/uploads"}, a lone {@code "/"} or an all-slashes string becomes {@code ""} (the caller
+   * maps that to the root {@code "/"}), {@code ""} stays {@code ""}, a path with no trailing slash
+   * is unchanged, and {@code null} becomes {@code ""}.
+   *
+   * <p>{@code '/'} is correct here: this is a CMS repository logical path, never an OS filesystem
+   * path.
+   *
+   * @param path logical folder path, may be {@code null}.
+   * @return the path without trailing slashes, never {@code null}.
+   */
+  static String stripTrailingSlashes(String path) {
+    if (path == null || path.isEmpty()) {
+      return "";
+    }
+    int end = path.length();
+    while (end > 0 && path.charAt(end - 1) == '/') {
+      end--;
+    }
+    return path.substring(0, end);
+  }
+
   public PSAsset findExistingAsset(String folderpath, String fileName)
       throws IPSAssetService.PSAssetServiceException {
     if (StringUtils.isBlank(fileName)) {
       return null;
     }
     String internalFolderPath = PSPathUtils.getFolderPath(StringUtils.defaultString(folderpath));
-    String normalizedFolder = internalFolderPath.replaceAll("/+$", "");
+    String normalizedFolder = stripTrailingSlashes(internalFolderPath);
     if (normalizedFolder.isEmpty()) {
       normalizedFolder = "/";
     }
@@ -169,7 +197,9 @@ public class PSAssetCreator {
    *
    * @param folderpath target folder used to create the binary request.
    * @param existingId existing asset id to update.
-   * @param type uploaded asset type (file or image).
+   * @param type binary asset type derived from the existing asset's stored type (file or image);
+   *     the downstream update picks its fieldBase from this value, so it must match the existing
+   *     asset, not any incoming upload classification.
    * @param fileInput uploaded contents; closed by this method.
    * @param fileName uploaded file name.
    * @param approveOnUpload true to attempt the approve transition after update.

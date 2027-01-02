@@ -202,6 +202,59 @@ class PSAssetUploadServletConflictTest {
   }
 
   @Test
+  void overwriteModeMismatchedIncomingType_derivesTypeFromExistingImageAsset() throws Exception {
+    // Incoming classification is "file" (setup) but the existing asset is an image:
+    // the overwrite must use IMAGE so updateBinaryAsset writes the "img" fieldBase,
+    // not "item_file_attachment" (which would silently no-op) — #9940 Codex [P2].
+    when(creator.findExistingAsset(FOLDER, FILE_NAME))
+        .thenReturn(asset("1", FILE_NAME, "percImageAsset"));
+    when(creator.overwriteAsset(
+            eq(FOLDER), eq("1"), eq(AssetType.IMAGE), any(), eq(FILE_NAME), eq(false)))
+        .thenReturn(asset("1", FILE_NAME, "percImageAsset"));
+
+    post("overwrite");
+
+    verify(creator)
+        .overwriteAsset(eq(FOLDER), eq("1"), eq(AssetType.IMAGE), any(), eq(FILE_NAME), eq(false));
+    verify(response, never()).setStatus(HttpServletResponse.SC_CONFLICT);
+    assertTrue(body.toString().contains("\"overwritten\":true"));
+  }
+
+  @Test
+  void overwriteModeMismatchedIncomingImage_derivesTypeFromExistingFileAsset() throws Exception {
+    lenient().when(request.getParameter("assetType")).thenReturn("image");
+    when(creator.findExistingAsset(FOLDER, FILE_NAME))
+        .thenReturn(asset("1", FILE_NAME, "percFileAsset"));
+    when(creator.overwriteAsset(
+            eq(FOLDER), eq("1"), eq(AssetType.FILE), any(), eq(FILE_NAME), eq(false)))
+        .thenReturn(asset("1", FILE_NAME, "percFileAsset"));
+
+    post("overwrite");
+
+    verify(creator)
+        .overwriteAsset(eq(FOLDER), eq("1"), eq(AssetType.FILE), any(), eq(FILE_NAME), eq(false));
+    assertTrue(body.toString().contains("\"overwritten\":true"));
+  }
+
+  @Test
+  void overwriteModeNonBinaryIncomingType_returns409Explicitly() throws Exception {
+    // A non-binary extracted classification (html) cannot replace binary contents:
+    // surface an explicit conflict instead of a silent no-op or a downstream 500.
+    lenient().when(request.getParameter("assetType")).thenReturn("html");
+    when(creator.findExistingAsset(FOLDER, FILE_NAME))
+        .thenReturn(asset("1", FILE_NAME, "percFileAsset"));
+
+    post("overwrite");
+
+    verify(response).setStatus(HttpServletResponse.SC_CONFLICT);
+    verify(creator, never())
+        .overwriteAsset(anyString(), anyString(), any(), any(), anyString(), anyBoolean());
+    verify(creator, never())
+        .createAsset(anyString(), any(), any(), anyString(), any(), anyBoolean(), anyBoolean());
+    assertTrue(body.toString().contains("\"conflict\":true"));
+  }
+
+  @Test
   void overwriteModeExistingNonBinaryItem_returns409Conflict() throws Exception {
     when(creator.findExistingAsset(FOLDER, FILE_NAME))
         .thenReturn(asset("9", FILE_NAME, "percPage"));

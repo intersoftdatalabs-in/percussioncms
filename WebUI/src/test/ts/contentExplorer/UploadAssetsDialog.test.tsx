@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { BulkUploadResult } from "../../../main/ts/api/dashboard/shellGadgetsApi";
 import { UploadAssetsDialog } from "../../../main/ts/contentExplorer/UploadAssetsDialog";
@@ -258,5 +258,46 @@ describe("UploadAssetsDialog (#9918, parent #4530)", () => {
     expect(uploadOne).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId("explorer-upload-close"));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("keeps keyboard focus on the successor button across idle->running and running->idle swaps", async () => {
+    // #9940 Codex [P2]: Start unmounts for Cancel when a run starts (and
+    // Cancel unmounts when it ends); focus must land on the replacement
+    // control instead of dropping to <body>.
+    let resolveUpload: (result: BulkUploadResult) => void = () => undefined;
+    const uploadOne: UploadOne = vi.fn(
+      (f) =>
+        new Promise<BulkUploadResult>((resolve) => {
+          resolveUpload = resolve;
+        }).then(() => ({ fileName: f.name, ok: true, assetName: f.name })),
+    ) as unknown as UploadOne;
+    renderDialog({ uploadOne });
+    pickFiles([file("focused.txt")]);
+
+    const start = screen.getByTestId("explorer-upload-start");
+    start.focus();
+    expect(document.activeElement).toBe(start);
+    fireEvent.click(start);
+
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("explorer-upload-cancel"),
+      ),
+    );
+
+    await act(async () => {
+      resolveUpload({ fileName: "focused.txt", ok: true, assetName: "focused.txt" });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("explorer-upload-row")).toHaveAttribute(
+        "data-status",
+        "done",
+      ),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("explorer-upload-close"),
+      ),
+    );
   });
 });

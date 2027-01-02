@@ -118,6 +118,33 @@ class PSAssetCreatorUploadTest {
   }
 
   @Test
+  void stripTrailingSlashesMatchesFormerRegexSemanticsWithoutRegex() {
+    // No trailing slash: unchanged.
+    assertEquals("/Assets/uploads", PSAssetCreator.stripTrailingSlashes("/Assets/uploads"));
+    // Single trailing slash.
+    assertEquals("/Assets/uploads", PSAssetCreator.stripTrailingSlashes("/Assets/uploads/"));
+    // Multiple trailing slashes.
+    assertEquals("/Assets/uploads", PSAssetCreator.stripTrailingSlashes("/Assets/uploads///"));
+    // Root "/" strips to "" (findExistingAsset maps that back to "/").
+    assertEquals("", PSAssetCreator.stripTrailingSlashes("/"));
+    // All-slashes string strips to "".
+    assertEquals("", PSAssetCreator.stripTrailingSlashes("////"));
+    // Empty and null stay empty (never null).
+    assertEquals("", PSAssetCreator.stripTrailingSlashes(""));
+    assertEquals("", PSAssetCreator.stripTrailingSlashes(null));
+    // Interior/leading slashes are untouched.
+    assertEquals("//Folders/$System$/Assets/uploads", PSAssetCreator.stripTrailingSlashes("//Folders/$System$/Assets/uploads/"));
+  }
+
+  @Test
+  void findExistingAssetMultipleTrailingSlashesUsesSamePath() throws Exception {
+    when(folderHelper.findItem("//Folders/$System$/Assets/uploads/dup.txt")).thenReturn(null);
+
+    assertNull(creator.findExistingAsset("/Assets/uploads///", "dup.txt"));
+    verify(folderHelper).findItem("//Folders/$System$/Assets/uploads/dup.txt");
+  }
+
+  @Test
   void findExistingAssetBlankNameReturnsNullWithoutLookup() throws Exception {
     assertNull(creator.findExistingAsset("/Assets/uploads/", "  "));
   }
