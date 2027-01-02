@@ -1800,8 +1800,10 @@ function adjustBlockPadding(el: Element, direction: 1 | -1): boolean {
  * (no inner paragraph) carries it on the {@code <li>}; bare phrasing runs
  * wrap in an aligned paragraph, mirroring {@link setRichBlockFormat}. When
  * every touched block already carries {@code align}, the alignment toggles
- * off instead. A region whose host element is itself a format block is
- * aligned in place. Returns whether anything changed.
+ * off instead. A region whose host element IS the paragraph/heading
+ * refuses: only the host's innerHTML is saved, so a style on the host
+ * itself would never persist (Codex P2, #9914). Returns whether anything
+ * changed.
  */
 export function setRichTextAlign(
   target: HTMLElement,
@@ -1810,21 +1812,20 @@ export function setRichTextAlign(
   if (!(RICH_TEXT_ALIGNS as readonly string[]).includes(align)) {
     return false;
   }
+  if (LEAF_HOST_BLOCK_TAGS.has(target.tagName)) {
+    return false;
+  }
   const doc = target.ownerDocument;
   const range = captureRichSelection(target);
   const points = recordSelectionPoints(range);
-  let blocks = affectedFormatBlocks(target, range);
-  let runs = intersectingPhrasingRuns(range, collectPhrasingRuns(target));
-  if (blocks.length === 0 && LEAF_HOST_BLOCK_TAGS.has(target.tagName)) {
-    // The assembled field maps onto the block element itself; align it in
-    // place rather than wrapping its phrasing run in a nested paragraph.
-    blocks = [target];
-    runs = [];
-  }
-  const items = [...target.querySelectorAll("li")].filter(
-    (item) =>
-      (range == null || rangeIntersectsNode(range, item)) &&
-      !blocks.some((block) => item.contains(block)),
+  const blocks = affectedFormatBlocks(target, range);
+  const runs = intersectingPhrasingRuns(range, collectPhrasingRuns(target));
+  const items = deepestListItems(
+    [...target.querySelectorAll("li")].filter(
+      (item) =>
+        (range == null || rangeIntersectsNode(range, item)) &&
+        !blocks.some((block) => item.contains(block)),
+    ),
   );
   const styled = [...blocks, ...items];
   let changed = false;
@@ -1852,45 +1853,110 @@ export function setRichTextAlign(
   return true;
 }
 
+/**
+ * Drop list items that merely CONTAIN another touched item (#9914, Codex
+ * P2): a caret in a nested item intersects every ancestor {@code <li>}, but
+ * only the deepest items are the selected ones — styling/nesting the
+ * ancestors would rewrite unrelated levels.
+ */
+function deepestListItems(items: Element[]): Element[] {
+  return items.filter(
+    (item) =>
+      !items.some((other) => other !== item && item.contains(other)),
+  );
+}
+
 /** List items the range touches (every item with no selection). */
 function affectedListItems(
   target: HTMLElement,
   range: Range | null,
 ): Element[] {
-  return [...target.querySelectorAll("li")].filter(
-    (item) => range == null || rangeIntersectsNode(range, item),
+  return deepestListItems(
+    [...target.querySelectorAll("li")].filter(
+      (item) => range == null || rangeIntersectsNode(range, item),
+    ),
   );
 }
 
 /**
- * Nest {@code item} into a sublist of its previous sibling item (#9914,
- * TipTap {@code sinkListItem}). Reuses the previous item's trailing nested
- * list of the same kind when one exists. False when there is no previous
- * sibling to nest under (the caller then applies the padding fallback).
+ * The sublist of {@code previous} (an {@code <li>}) that items nest into:
+ * its trailing nested list of the same kind, reused, or a fresh one
+ * appended (#9914).
  */
-function nestRichListItem(doc: Document, item: Element): boolean {
-  const list = item.parentElement;
-  if (list == null || (list.tagName !== "UL" && list.tagName !== "OL")) {
-    return false;
-  }
-  const previous = item.previousElementSibling;
-  if (previous == null || previous.tagName !== "LI") {
-    return false;
-  }
+function sublistOfPrevious(
+  doc: Document,
+  previous: Element,
+  listTag: string,
+): Element {
   let sublist = previous.lastElementChild;
-  if (sublist == null || sublist.tagName !== list.tagName) {
-    sublist = doc.createElement(list.tagName.toLowerCase());
+  if (sublist == null || sublist.tagName !== listTag) {
+    sublist = doc.createElement(listTag.toLowerCase());
     previous.appendChild(sublist);
   }
-  sublist.appendChild(item);
-  return true;
+  return sublist;
+}
+
+/**
+ * Nest the touched items under their previous sibling (#9914, TipTap
+ * {@code sinkListItem} parity): CONSECUTIVE selected siblings move together
+ * into one sublist under the item before the group, so selecting items two
+ * and three of {@code one, two, three} yields {@code one(two, three)} —
+ * never a chain {@code one(two(three))} (Codex P2). A group with no
+ * previous sibling cannot nest; its items take the padding fallback
+ * instead. Returns whether anything changed.
+ */
+function indentRichListItems(doc: Document, items: Element[]): boolean {
+  let changed = false;
+  // Consecutive-sibling groups in one parent list, processed back-to-front
+  // so a move never disturbs a later group's previous-sibling lookup.
+  const groups: Element[][] = [];
+  for (const item of items) {
+    const group = groups[groups.length - 1];
+    const last = group?.[group.length - 1];
+    if (
+      group != null &&
+      last != null &&
+      item.parentElement === last.parentElement &&
+      item.previousElementSibling === last
+    ) {
+      group.push(item);
+    } else {
+      groups.push([item]);
+    }
+  }
+  for (const group of [...groups].reverse()) {
+    const first = group[0];
+    const list = first.parentElement;
+    const previous = first.previousElementSibling;
+    if (
+      list == null ||
+      (list.tagName !== "UL" && list.tagName !== "OL") ||
+      previous == null ||
+      previous.tagName !== "LI"
+    ) {
+      for (const item of group) {
+        changed = adjustBlockPadding(item, 1) || changed;
+      }
+      continue;
+    }
+    const sublist = sublistOfPrevious(doc, previous, list.tagName);
+    for (const item of group) {
+      sublist.appendChild(item);
+    }
+    changed = true;
+  }
+  return changed;
 }
 
 /**
  * Lift {@code item} out of its nested sublist into the parent list, right
  * after the item that held the sublist (#9914, TipTap
- * {@code liftListItem}). An emptied sublist is removed. False when the item
- * is not nested (the caller then removes one padding step instead).
+ * {@code liftListItem}). Trailing siblings still inside the sublist lift
+ * with it, in order, so lifting the first nested item can never reorder
+ * the reading sequence (Codex P2): {@code one(two, three), four} lifting
+ * {@code two} yields {@code one, two, three, four}, never
+ * {@code one, three, two, four}. An emptied sublist is removed. False when
+ * the item is not nested (the caller then removes one padding step).
  */
 function liftRichListItem(item: Element): boolean {
   const list = item.parentElement;
@@ -1905,7 +1971,16 @@ function liftRichListItem(item: Element): boolean {
   ) {
     return false;
   }
-  parentList.insertBefore(item, holder.nextSibling);
+  const lifting: Element[] = [item];
+  let sibling = item.nextElementSibling;
+  while (sibling != null && sibling.tagName === "LI") {
+    lifting.push(sibling);
+    sibling = sibling.nextElementSibling;
+  }
+  const anchor = holder.nextSibling;
+  for (const lifted of lifting) {
+    parentList.insertBefore(lifted, anchor);
+  }
   if ([...list.children].every((child) => child.tagName !== "LI")) {
     list.remove();
   }
@@ -1920,32 +1995,31 @@ function liftRichListItem(item: Element): boolean {
  * padded paragraph. Returns whether anything changed.
  */
 export function indentRichBlock(target: HTMLElement): boolean {
+  if (LEAF_HOST_BLOCK_TAGS.has(target.tagName)) {
+    // Host-carried padding would never persist (innerHTML-only save);
+    // refuse like the code-block host case (Codex P2, #9914).
+    return false;
+  }
   const doc = target.ownerDocument;
   const range = captureRichSelection(target);
   const points = recordSelectionPoints(range);
   let changed = false;
+  // List items and plain blocks/runs are independent targets (Codex P2):
+  // a selection spanning both indents both, skipping only blocks already
+  // handled through their owning list item.
   const items = affectedListItems(target, range);
-  if (items.length > 0) {
-    // Reverse document order: nesting a later sibling first keeps each
-    // earlier item's previous-sibling lookup stable.
-    for (const item of [...items].reverse()) {
-      changed = nestRichListItem(doc, item) || adjustBlockPadding(item, 1) || changed;
-    }
-  } else {
-    let blocks = affectedFormatBlocks(target, range);
-    let runs = intersectingPhrasingRuns(range, collectPhrasingRuns(target));
-    if (blocks.length === 0 && LEAF_HOST_BLOCK_TAGS.has(target.tagName)) {
-      blocks = [target];
-      runs = [];
-    }
-    for (const block of blocks) {
-      changed = adjustBlockPadding(block, 1) || changed;
-    }
-    changed =
-      wrapPhrasingRuns(target, doc, "p", runs, (wrapper) =>
-        setStyleProp(wrapper, "padding-inline-start", `${RICH_INDENT_STEP_PX}px`),
-      ) || changed;
+  changed = indentRichListItems(doc, items) || changed;
+  const blocks = affectedFormatBlocks(target, range).filter(
+    (block) => !items.some((item) => item.contains(block)),
+  );
+  for (const block of blocks) {
+    changed = adjustBlockPadding(block, 1) || changed;
   }
+  const runs = intersectingPhrasingRuns(range, collectPhrasingRuns(target));
+  changed =
+    wrapPhrasingRuns(target, doc, "p", runs, (wrapper) =>
+      setStyleProp(wrapper, "padding-inline-start", `${RICH_INDENT_STEP_PX}px`),
+    ) || changed;
   if (!changed) {
     return false;
   }
@@ -1961,22 +2035,21 @@ export function indentRichBlock(target: HTMLElement): boolean {
  * anything changed.
  */
 export function outdentRichBlock(target: HTMLElement): boolean {
+  if (LEAF_HOST_BLOCK_TAGS.has(target.tagName)) {
+    return false;
+  }
   const range = captureRichSelection(target);
   const points = recordSelectionPoints(range);
   let changed = false;
   const items = affectedListItems(target, range);
-  if (items.length > 0) {
-    for (const item of [...items].reverse()) {
-      changed = liftRichListItem(item) || adjustBlockPadding(item, -1) || changed;
-    }
-  } else {
-    let blocks = affectedFormatBlocks(target, range);
-    if (blocks.length === 0 && LEAF_HOST_BLOCK_TAGS.has(target.tagName)) {
-      blocks = [target];
-    }
-    for (const block of blocks) {
-      changed = adjustBlockPadding(block, -1) || changed;
-    }
+  for (const item of [...items].reverse()) {
+    changed = liftRichListItem(item) || adjustBlockPadding(item, -1) || changed;
+  }
+  const blocks = affectedFormatBlocks(target, range).filter(
+    (block) => !items.some((item) => item.contains(block)),
+  );
+  for (const block of blocks) {
+    changed = adjustBlockPadding(block, -1) || changed;
   }
   if (!changed) {
     return false;
@@ -1984,21 +2057,6 @@ export function outdentRichBlock(target: HTMLElement): boolean {
   sanitizeRichDom(target);
   restoreSnapshotSelection(target, points);
   return true;
-}
-
-/** True when either selection endpoint sits inside a {@code <pre>} in the region. */
-function selectionInsideCodeBlock(target: HTMLElement, range: Range): boolean {
-  const insidePre = (node: Node): boolean => {
-    let el = hostElementOf(node);
-    while (el != null && el !== target) {
-      if (el.tagName === "PRE") {
-        return true;
-      }
-      el = el.parentElement;
-    }
-    return false;
-  };
-  return insidePre(range.startContainer) || insidePre(range.endContainer);
 }
 
 /**
@@ -2010,8 +2068,12 @@ function selectionInsideCodeBlock(target: HTMLElement, range: Range): boolean {
  */
 export function toggleRichInlineCode(target: HTMLElement): boolean {
   const range = captureRichSelection(target);
+  // Any <pre> the full range meets refuses (Codex P2): checking only the
+  // endpoints misses a select-all spanning a code block in the middle,
+  // which would wrap block markup in an inline <code>. Without a
+  // selection, any pre in the region refuses the whole-region wrap too.
   if (range != null) {
-    if (selectionInsideCodeBlock(target, range)) {
+    if (affectedCodeBlocks(target, range).length > 0) {
       return false;
     }
   } else if (target.querySelector("pre") != null) {
@@ -2099,24 +2161,46 @@ function wrapRunsAsCodeBlocks(
   return true;
 }
 
-/** Unwrap one {@code <pre>} (and a sole {@code <code>} shell) in place. */
+/**
+ * Unwrap one {@code <pre>} (and a sole {@code <code>} shell) in place,
+ * restoring a paragraph boundary around phrasing content (Codex P2):
+ * toggling two converted paragraphs back must not glue them into one word
+ * run ({@code onetwo}). Block-level children move bare instead — a
+ * paragraph cannot wrap them.
+ */
 function unwrapCodeBlock(pre: Element): boolean {
   const parent = pre.parentNode;
   if (parent == null) {
     return false;
   }
+  const doc = pre.ownerDocument;
   const anchor = pre.nextSibling;
-  while (pre.firstChild != null) {
-    const child = pre.firstChild;
-    if (child.nodeType === 1 && (child as Element).tagName === "CODE") {
-      const code = child as Element;
+  const paragraph = doc.createElement("p");
+  let hasBlockChild = false;
+  const collect = (node: Node): void => {
+    if (node.nodeType === 1 && (node as Element).tagName === "CODE") {
+      const code = node as Element;
       while (code.firstChild != null) {
-        parent.insertBefore(code.firstChild, anchor);
+        collect(code.firstChild);
       }
+      // Detach the drained shell so the outer firstChild walk progresses.
       code.remove();
-    } else {
-      parent.insertBefore(child, anchor);
+      return;
     }
+    if (node.nodeType === 1 && BLOCK_TAGS.has((node as Element).tagName)) {
+      hasBlockChild = true;
+    }
+    paragraph.appendChild(node);
+  };
+  while (pre.firstChild != null) {
+    collect(pre.firstChild);
+  }
+  if (hasBlockChild) {
+    while (paragraph.firstChild != null) {
+      parent.insertBefore(paragraph.firstChild, anchor);
+    }
+  } else {
+    parent.insertBefore(paragraph, anchor);
   }
   pre.remove();
   return true;
