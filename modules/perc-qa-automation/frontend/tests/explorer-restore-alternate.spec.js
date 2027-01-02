@@ -36,8 +36,8 @@
  * </pre>
  */
 
-const path = require("node:path");
 const { test, expect } = require("@playwright/test");
+const { proofScreenshot } = require("./helpers/proof-shot");
 const {
   loginAsAdmin,
   BASE_URL,
@@ -60,11 +60,6 @@ const {
   treeNodeSelectors,
   exactExplorerItemNameMatcher,
 } = require("./helpers/explorer-recycle-restore-ui");
-
-const PROOF_SCREENSHOT = path.resolve(
-  __dirname,
-  "../../../../docs/ai-generated/proofs/issue-9919-restore-alternate.png",
-);
 
 async function selectTreePath(page, treePath) {
   const selectors = treeNodeSelectors(treePath);
@@ -242,7 +237,7 @@ test.describe("Content Explorer recycle restore to alternate folder (#9919)", ()
         )
         .toBe(true);
 
-      await page.screenshot({ path: PROOF_SCREENSHOT }).catch(() => {});
+      await proofScreenshot(page, "issue-9919-restore-alternate.png");
     } finally {
       const destChildren = await listFolderChildren(
         request,
