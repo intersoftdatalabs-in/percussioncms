@@ -2,6 +2,8 @@
 
 ## Static gate (`mkd-code-review analyze --pack percussion --format markdown --gate advisory --git-base origin/main --machine-only`)
 
+Final tip `33187f4bf7` (10 files):
+
 ## Summary
 
 Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
@@ -10,7 +12,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 9 analyzed
+- Files: 10 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -33,9 +35,6 @@ _No issues._
 
 ### LLM review (agy / gemini-helium-low)
 
-`no actionable regressions`
+no actionable regressions
 
-Summary of reviewed diff (`origin/main...HEAD`, 2 commits, 9 files):
-- **Backend** ([SsoAccountLinkAdaptor.java](projects/sitemanage/src/main/java/com/percussion/apibridge/SsoAccountLinkAdaptor.java), [SsoAccountLinksResource.java](rest/src/main/java/com/percussion/rest/sso/SsoAccountLinksResource.java), [ISsoAccountLinkAdaptor.java](rest/src/main/java/com/percussion/rest/sso/ISsoAccountLinkAdaptor.java)): `requireStepUpIfEnrolled` runs after `requireCurrentUserName()` and before `linkService.unlink(...)`; `PSStepUpRequiredException` maps to HTTP 428 JSON (`error: "STEP_UP_REQUIRED"`).
-- **WebUI** ([SsoLinkedAccountsSection.tsx](WebUI/src/main/ts/profile/SsoLinkedAccountsSection.tsx)): handles 428 via `isStepUpRequiredError`, fetches `getMyMfaStatus()` lazily with cancellation guard for passkey availability, renders `InlineStepUpPrompt`, and retries the unlink on verification.
-- **Tests & Docs** ([SsoAccountLinkAdaptorTest.java](projects/sitemanage/src/test/java/com/percussion/apibridge/SsoAccountLinkAdaptorTest.java), [SsoAccountLinksResourceTest.java](rest/src/test/java/com/percussion/rest/sso/SsoAccountLinksResourceTest.java), [SsoLinkedAccountsSection.test.tsx](WebUI/src/test/ts/profile/SsoLinkedAccountsSection.test.tsx), [login-sso-breakglass-linking.spec.js](modules/perc-qa-automation/frontend/tests/login-sso-breakglass-linking.spec.js), [authentication-mfa.md](product-docs/8.2/admin/authentication-mfa.md)): behavioral unit tests, Playwright E2E coverage, and product docs are all present and consistent. No path/security defects found.
+Reviewed the diff against `origin/main` (`git diff origin/main...HEAD`) across the 10 changed files (REST adaptor/resource and tests, sitemanage `SsoAccountLinkAdaptor` and tests, `SsoLinkedAccountsSection.tsx` and its unit test, the Playwright spec, `product-docs/8.2/admin/authentication-mfa.md`, and the Erlang review note). Step-up MFA enforcement on self-service SSO account unlink is properly guarded before mutation, mapped to HTTP `428` (`STEP_UP_REQUIRED`), handled inline in the profile UI with lazy passkey availability detection, covered by behavioral tests, and documented in `product-docs/8.2/admin/authentication-mfa.md`.
