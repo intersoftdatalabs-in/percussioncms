@@ -260,6 +260,65 @@ class ConfigurationCatalogCsvParserTest {
   }
 
   @Test
+  void rejectsDoubleQuotesInsideUnquotedFields() {
+    // #9941 strict RFC 4180: a stray quote in unquoted content is malformed (400 upstream),
+    // never a value character that can persist downstream.
+    // Mid-field quote (Codex example shape).
+    IllegalArgumentException midField =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                ConfigurationCatalogCsvParser.parse(
+                    "key,currentValue\nauth.mail.host,smtp\"example.com\n"));
+    assertFalse(
+        midField.getMessage().contains("smtp"), "messages must not echo payload values");
+    // Trailing quote at end of an unquoted field.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            ConfigurationCatalogCsvParser.parse(
+                "key,currentValue\nauth.mail.host,smtp.example.com\"\n"));
+    // Quote after leading spaces: the field does not start with the quote, so it is not a
+    // well-formed quoted field - still malformed, not a quoted value with decoration.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            ConfigurationCatalogCsvParser.parse("key,currentValue\nbindPort, \"8080\"\n"));
+    // Quote in an unquoted key as well as in ignored columns.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            ConfigurationCatalogCsvParser.parse("key,currentValue\nbind\"Port,8080\n"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            ConfigurationCatalogCsvParser.parse(
+                "key,currentValue,description\nbindPort,8080,has \"quote\"\n"));
+    // A field whose opening quote is never a well-formed quoted field (quote, then junk
+    // before any closing quote then reopening) is rejected too.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            ConfigurationCatalogCsvParser.parse("key,currentValue\nbindPort,\"8080\"x\"9092\"\n"));
+  }
+
+  @Test
+  void wellFormedQuotedFieldsWithDoubledQuotesStillParse() {
+    // #9941 regression guard for the strict unquoted-quote rejection: properly quoted fields
+    // (including doubled-quote escapes and empty quoted values) keep working verbatim.
+    Map<String, String> parsed =
+        byKey(
+            ConfigurationCatalogCsvParser.parse(
+                "key,currentValue\n"
+                    + "auth.mail.host,\"say \"\"hi\"\"\"\n"
+                    + "bindPort,\"8080\"\n"
+                    + "communities_enabled,\"\"\n"));
+    assertEquals("say \"hi\"", parsed.get("auth.mail.host"));
+    assertEquals("8080", parsed.get("bindPort"));
+    assertEquals("", parsed.get("communities_enabled"));
+  }
+
+  @Test
   void rejectsNulInConsumedColumnsButParsesQuotedLineBreaksLikeJson() {
     assertThrows(
         IllegalArgumentException.class,

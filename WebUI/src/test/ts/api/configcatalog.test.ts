@@ -1390,6 +1390,66 @@ describe("configcatalog api", () => {
     expect(result.rows.map((r) => r.key)).toEqual(["bindPort", "auth.mail.password"]);
   });
 
+  it("explicit empty selectedKeys encodes presence, undefined omits it (CSV/.properties/JSON, #9941)", async () => {
+    // #9941: selectedKeys=[] must NOT collapse into the absent case. All three import fns ride
+    // JSON bodies now (/import-csv, /import-properties, /import): an explicit empty list is
+    // carried as [] (the server's explicit selection of nothing), while absent (undefined)
+    // omits the field entirely (server legacy all-keys apply). The raw query-string endpoints
+    // keep the blank-token sentinel decode server-side for legacy clients (#9941).
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          dryRun: true,
+          applied: false,
+          changedCount: 0,
+          unchangedCount: 0,
+          invalidCount: 0,
+          skippedCount: 0,
+          excludedCount: 0,
+          selectedCount: 0,
+          appliedCount: 0,
+          restartRequiredKeys: [],
+          backupFileNames: [],
+          rows: [],
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const bodyOf = (call: number) =>
+      JSON.parse(String((fetchMock.mock.calls[call] as unknown as [string, RequestInit])[1].body));
+    const urlOf = (call: number) => String((fetchMock.mock.calls[call] as unknown as [string, RequestInit])[0]);
+    const csvText = "key,currentValue\nbindPort,8080\n";
+    const propsText = "bindPort=8080\n";
+
+    await importConfigurationCatalogCsv(csvText, true, []);
+    expect(urlOf(0)).toContain("/configcatalog/import-csv");
+    expect(urlOf(0)).not.toContain("?");
+    expect(bodyOf(0).ConfigurationCatalogCsvImportRequest.selectedKeys).toEqual([]);
+
+    await importConfigurationCatalogCsv(csvText, true);
+    expect(bodyOf(1).ConfigurationCatalogCsvImportRequest.selectedKeys).toBeUndefined();
+
+    await importConfigurationCatalogCsv(csvText, true, ["bindPort"]);
+    expect(bodyOf(2).ConfigurationCatalogCsvImportRequest.selectedKeys).toEqual(["bindPort"]);
+
+    await importConfigurationCatalogProperties(propsText, false, []);
+    expect(urlOf(3)).toContain("/configcatalog/import-properties");
+    expect(urlOf(3)).not.toContain("?");
+    expect(bodyOf(3).ConfigurationCatalogPropertiesImportRequest.selectedKeys).toEqual([]);
+    expect(bodyOf(3).ConfigurationCatalogPropertiesImportRequest.dryRun).toBe(false);
+
+    await importConfigurationCatalogProperties(propsText, false);
+    expect(bodyOf(4).ConfigurationCatalogPropertiesImportRequest.selectedKeys).toBeUndefined();
+
+    await importConfigurationCatalog(
+      { entries: [{ key: "bindPort", currentValue: "8080" }] },
+      true,
+      [],
+    );
+    expect(bodyOf(5).ConfigurationCatalogImportRequest.selectedKeys).toEqual([]);
+  });
+
   it("importConfigurationCatalogCsv maps 400/403 and rejects blank/NUL/oversized locally (#9907)", async () => {
     vi.stubGlobal(
       "fetch",

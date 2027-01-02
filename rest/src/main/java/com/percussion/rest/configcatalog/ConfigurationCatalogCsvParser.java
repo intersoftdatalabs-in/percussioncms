@@ -48,9 +48,11 @@ import java.util.Set;
  *   <li>Quoting follows RFC 4180: a field starting with {@code "} is quoted, {@code ""} inside it
  *       is a literal quote, and embedded commas and line breaks stay inside the field. After a
  *       closing quote only a comma, a record separator, or end-of-payload may follow. An
- *       unterminated quoted field is malformed. Record separators are CRLF, LF, or lone CR
- *       outside quotes; a trailing separator creates no phantom record and blank lines are
- *       skipped.
+ *       unterminated quoted field is malformed, and a {@code "} anywhere in an unquoted field
+ *       (mid-field, trailing, or after leading spaces) is malformed - quotes are only legal as
+ *       field delimiters or doubled inside a quoted field (#9941). Record separators are CRLF,
+ *       LF, or lone CR outside quotes; a trailing separator creates no phantom record and blank
+ *       lines are skipped.
  *   <li>Spreadsheet formula neutralization is reversed for the columns this parser consumes
  *       ({@code key} and {@code currentValue}): the CSV export prefixes a value whose first
  *       non-space character is {@code =}, {@code +}, {@code -}, {@code @}, a tab, or CR with a
@@ -70,7 +72,8 @@ import java.util.Set;
  *       not a header row carrying {@code key} and {@code currentValue};
  *   <li>payloads longer than {@link #MAX_LENGTH} characters;
  *   <li>a raw NUL character anywhere in the payload;
- *   <li>unterminated quoted fields, characters after a closing quote, and records whose field
+ *   <li>unterminated quoted fields, quotes inside unquoted fields, characters after a closing
+ *       quote, and records whose field
  *       count differs from the header row;
  *   <li>duplicate keys;
  *   <li>(NUL is the one hard character rejection: it can never appear in a catalog key or value
@@ -321,6 +324,14 @@ public final class ConfigurationCatalogCsvParser {
       char c = payload.charAt(pos[0]);
       if (c == ',' || c == '\r' || c == '\n') {
         break;
+      }
+      // Strict RFC 4180 (#9941): a quote is legal only as the opening delimiter of a quoted
+      // field or doubled inside one. A stray quote in unquoted content (mid-field, trailing,
+      // or after leading spaces) is malformed - reject it payload-free like other bad quoting
+      // instead of letting it persist downstream as a value character.
+      if (c == '"') {
+        throw new IllegalArgumentException(
+            "Malformed CSV import payload: double quote in unquoted field");
       }
       field.append(c);
       pos[0]++;

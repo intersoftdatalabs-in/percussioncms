@@ -333,6 +333,38 @@ class ConfigurationCatalogCsvImportTest {
   }
 
   @Test
+  void csvExplicitEmptySelectionAppliesNothingOnDryRunOrApply() throws Exception {
+    // #9941: an explicit empty selection (List.of(), as decoded from ?selectedKeys=) is a
+    // selection of nothing - distinguishable from null (legacy all-keys). Dry-run reports
+    // zero selected/applied; a real apply writes nothing, backs up nothing, audits nothing.
+    byte[] before = Files.readAllBytes(propsPath);
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    String text = "key,currentValue\nbindPort,8080\nresponseCloseDelay,25\n";
+
+    ConfigurationCatalogImportResult dryRun =
+        adaptor.importCsv(text, Boolean.TRUE, List.of());
+    assertTrue(dryRun.getDryRun());
+    assertEquals(0, dryRun.getSelectedCount());
+    assertEquals(0, dryRun.getAppliedCount());
+    assertEquals(2, dryRun.getExcludedCount());
+    assertEquals(2, dryRun.getChangedCount(), "diff still reports the would-be changes");
+    assertTrue(dryRun.getRestartRequiredKeys().isEmpty());
+    assertTrue(
+        dryRun.getRows().stream().allMatch(r -> Boolean.FALSE.equals(r.getSelected())));
+
+    ConfigurationCatalogImportResult applied =
+        adaptor.importCsv(text, Boolean.FALSE, List.of());
+    assertEquals(0, applied.getSelectedCount());
+    assertEquals(0, applied.getAppliedCount());
+    assertEquals(2, applied.getExcludedCount());
+    assertEquals(new String(before, StandardCharsets.UTF_8), Files.readString(propsPath));
+    assertEquals("9992", propsMap.get("bindPort"));
+    assertEquals("10", propsMap.get("responseCloseDelay"));
+    assertEquals(0, backupCount(), "explicit empty apply must not create backups");
+    assertTrue(audits.isEmpty(), "explicit empty apply must not audit changes");
+  }
+
+  @Test
   void selectiveCsvApplyIgnoresUnselectedInvalidAndUnknownRows() throws Exception {
     ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
     ConfigurationCatalogImportResult result =
@@ -372,6 +404,13 @@ class ConfigurationCatalogCsvImportTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> adaptor.importCsv("key,currentValue\nbindPort,\"8080\n", true));
+    // #9941: a stray quote in an unquoted value is malformed CSV (strict RFC 4180), rejected
+    // before any write instead of persisting as a value character downstream.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            adaptor.importCsv(
+                "key,currentValue\nauth.mail.host,smtp.example.com\"\n", Boolean.FALSE));
     assertThrows(
         IllegalArgumentException.class,
         () -> adaptor.importCsv("key,currentValue\nbindPort,8080,extra\n", true));

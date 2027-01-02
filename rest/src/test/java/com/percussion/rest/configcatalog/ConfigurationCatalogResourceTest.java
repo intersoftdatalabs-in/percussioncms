@@ -1362,9 +1362,10 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void importPropertiesPresentEmptySelectedKeysStaysExplicitSelection() {
-    // Counterpart: ?selectedKeys= present with an empty value is an explicit selection, so
-    // the adaptor receives the (blank) token list and rejects it itself (400) — it must never
-    // be widened into a legacy all-or-nothing apply.
+    // Counterpart (#9941): ?selectedKeys= present with a single blank value is the client's
+    // encoding of an explicit empty selection (selectedKeys=[]), so the adaptor receives an
+    // empty (non-null) list and applies zero keys - it must never be widened into a legacy
+    // all-or-nothing apply (null) or rejected as a blank key token.
     ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
     expected.setDryRun(false);
     expected.setRows(List.of());
@@ -1373,11 +1374,11 @@ public class ConfigurationCatalogResourceTest {
     MultivaluedMap<String, String> query = new MultivaluedHashMap<>();
     query.add("selectedKeys", "");
     when(uriInfo.getQueryParameters()).thenReturn(query);
-    when(adaptor.importProperties(text, Boolean.FALSE, List.of(""), null)).thenReturn(expected);
+    when(adaptor.importProperties(text, Boolean.FALSE, List.of(), null)).thenReturn(expected);
 
     resource.importCatalogProperties("false", List.of(""), uriInfo, text);
 
-    verify(adaptor).importProperties(text, Boolean.FALSE, List.of(""), null);
+    verify(adaptor).importProperties(text, Boolean.FALSE, List.of(), null);
   }
 
   @Test
@@ -1503,6 +1504,27 @@ public class ConfigurationCatalogResourceTest {
     resource.importCatalogCsv("false", List.of(), uriInfo, text);
 
     verify(adaptor).importCsv(text, Boolean.FALSE, null);
+  }
+
+  @Test
+  public void importCsvPresentEmptySelectedKeysBecomesExplicitEmptySelection() {
+    // #9941: the WebUI encodes selectedKeys=[] as a single blank ?selectedKeys= (repeated
+    // parameters cannot encode an empty list). The resource must decode that sentinel to an
+    // empty (non-null) list so the adaptor applies nothing - never null (legacy all-keys),
+    // distinguishable from the absent-parameter case above.
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setRows(List.of());
+    String text = "key,currentValue\nbindPort,8080\n";
+    UriInfo uriInfo = mock(UriInfo.class);
+    MultivaluedMap<String, String> query = new MultivaluedHashMap<>();
+    query.add("selectedKeys", "");
+    when(uriInfo.getQueryParameters()).thenReturn(query);
+    when(adaptor.importCsv(text, Boolean.FALSE, List.of())).thenReturn(expected);
+
+    resource.importCatalogCsv("false", List.of(""), uriInfo, text);
+
+    verify(adaptor).importCsv(text, Boolean.FALSE, List.of());
   }
 
   @Test
