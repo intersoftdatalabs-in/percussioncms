@@ -40,6 +40,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
@@ -203,9 +204,19 @@ class SsoScimAuditLoggingTest {
 
     idpAdaptor.promoteEncryptionKeypair("saml-corp");
 
-    List<AuditRecord> encryption = recordsWithCode("SSO-2013");
-    assertEquals(2, encryption.size());
-    AuditRecord promoted = encryption.get(1);
+    List<AuditRecord> promotions = recordsWithCode("SSO-2013");
+    assertEquals(2, promotions.size());
+    // #9870: do not select by position. The repository snapshot order is not insertion order
+    // (ConcurrentHashMap backing store), so the second SSO-2013 record is not reliably at
+    // index 1. Assert the exact promoted-target set and select the SAML record by target.
+    assertEquals(
+        Set.of("oidc-corp", "saml-corp"),
+        Set.copyOf(promotions.stream().map(r -> r.target().orElseThrow()).toList()));
+    AuditRecord promoted =
+        promotions.stream()
+            .filter(r -> "saml-corp".equals(r.target().orElseThrow()))
+            .findFirst()
+            .orElseThrow();
     assertEquals("saml-corp", promoted.target().orElseThrow());
     String encryptionDetail = promoted.attributes().get("detail");
     assertTrue(encryptionDetail.contains("type=SAML"));
