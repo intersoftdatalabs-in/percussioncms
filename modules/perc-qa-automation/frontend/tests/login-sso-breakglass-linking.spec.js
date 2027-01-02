@@ -262,6 +262,17 @@ test.describe("SSO login page, break-glass, and linking (#8981)", () => {
     test.setTimeout(120_000);
     const page = await adminContext.newPage();
     const providerId = `qa-9912-oidc-${SUFFIX}`;
+    const pageErrors = [];
+    const consoleErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() !== "error") return;
+      const text = msg.text();
+      // The deliberately intercepted first DELETE answers HTTP 428; Chromium logs
+      // that expected step-up signal as a resource-load console error.
+      if (text.includes("status of 428")) return;
+      consoleErrors.push(text);
+    });
     let linked = true;
     let stepUpAnswered = false;
     try {
@@ -366,6 +377,8 @@ test.describe("SSO login page, break-glass, and linking (#8981)", () => {
       await expect(
         page.getByTestId(`perc-profile-sso-link-row-${providerId}`),
       ).toHaveCount(0, { timeout: 15_000 });
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
     } finally {
       await page.close();
     }
