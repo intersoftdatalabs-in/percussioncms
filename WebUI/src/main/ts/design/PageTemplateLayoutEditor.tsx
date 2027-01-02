@@ -2376,7 +2376,7 @@ export function PageTemplateLayoutEditor({
                 }
                 reloadToken={regionCssReloadToken}
                 layoutDirty={dirty}
-                disabled={disabled}
+                disabled={disabled || themePanelBusy}
                 onPreviewCssChange={(css) =>
                   setRegionCssPreviewCss(css ?? "")
                 }

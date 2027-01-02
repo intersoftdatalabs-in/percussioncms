@@ -626,8 +626,14 @@ export function ThemeManagementPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const cssSeqRef = useRef(0);
+  const themesSeqRef = useRef(0);
   const themesRef = useRef<ThemeSummaryRow[]>([]);
   themesRef.current = themes;
+  // Latest creation source, readable from the stable loadThemes callback
+  // (which closes over no component state) and from confirmDelete after an
+  // await, so a deleted/removed source is reconciled instead of sent hidden.
+  const sourceRef = useRef("");
+  sourceRef.current = source;
   const onThemesChangedRef = useRef(onThemesChanged);
   onThemesChangedRef.current = onThemesChanged;
   const onThemeDeletedRef = useRef(onThemeDeleted);
@@ -649,19 +655,40 @@ export function ThemeManagementPanel({
   }, []);
 
   const loadThemes = useCallback(async (): Promise<void> => {
+    // Sequence guard (mirrors cssSeqRef in handleViewCss): a slow earlier
+    // catalog response must never overwrite a newer refresh (e.g. the
+    // post-create/post-delete reload finishing first) or clear its loading
+    // state. Erlang BLOCK #9895 (1).
+    themesSeqRef.current += 1;
+    const seq = themesSeqRef.current;
     setThemesLoading(true);
     setThemesError(null);
     try {
       const rows = await listThemes();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== themesSeqRef.current) return;
       setThemes(rows);
+      // Reconcile the creation source against the refreshed catalog: if the
+      // selected source theme no longer exists, reset the selector instead
+      // of keeping a hidden stale value that handleCreate would send.
+      // Erlang BLOCK #9895 (2).
+      if (
+        sourceRef.current &&
+        !rows.some(
+          (theme) =>
+            theme.name.toLowerCase() === sourceRef.current.toLowerCase(),
+        )
+      ) {
+        sourceRef.current = "";
+        setSource("");
+      }
       onThemesChangedRef.current?.(rows);
     } catch (err) {
-      if (mountedRef.current) {
-        setThemesError(errMsg(err, message(DESIGN_MSG.THEME_PANEL_LOAD_ERROR)));
-      }
+      if (!mountedRef.current || seq !== themesSeqRef.current) return;
+      setThemesError(errMsg(err, message(DESIGN_MSG.THEME_PANEL_LOAD_ERROR)));
     } finally {
-      if (mountedRef.current) setThemesLoading(false);
+      if (mountedRef.current && seq === themesSeqRef.current) {
+        setThemesLoading(false);
+      }
     }
   }, []);
 
@@ -723,7 +750,10 @@ export function ThemeManagementPanel({
   }
 
   async function handleCreate(): Promise<void> {
-    if (disabled || creating || deleting != null) return;
+    // Blocked while the catalog is loading: creating from a not-yet-loaded
+    // catalog raced the initial load (stale response hid the new theme).
+    // Erlang BLOCK #9895 (1).
+    if (disabled || creating || deleting != null || themesLoading) return;
     setNotice(null);
     setDeleteError(null);
     const cleanName = newName.trim();
@@ -747,7 +777,18 @@ export function ThemeManagementPanel({
     setCreateError(null);
     setCreating(true);
     try {
-      const created = await createTheme(cleanName, source || undefined);
+      // Defense in depth: never send a source that is absent from the
+      // current catalog (deleted/removed themes are also cleared in
+      // confirmDelete and reconciled in loadThemes). Erlang BLOCK #9895 (2).
+      const sourceStillExists =
+        source !== "" &&
+        themesRef.current.some(
+          (theme) => theme.name.toLowerCase() === source.toLowerCase(),
+        );
+      const created = await createTheme(
+        cleanName,
+        sourceStillExists ? source : undefined,
+      );
       if (!mountedRef.current) return;
       setNewName("");
       setSource("");
@@ -777,6 +818,17 @@ export function ThemeManagementPanel({
       if (!mountedRef.current) return;
       if (cssTheme === themeName) {
         closeCssView();
+      }
+      // Clear a creation source pointing at the deleted theme (case-
+      // insensitive, like the duplicate-name check) so the selector resets
+      // to the default and handleCreate never sends the deleted name.
+      // Erlang BLOCK #9895 (2).
+      if (
+        sourceRef.current &&
+        sourceRef.current.toLowerCase() === themeName.toLowerCase()
+      ) {
+        sourceRef.current = "";
+        setSource("");
       }
       setNotice(
         message(DESIGN_MSG.THEME_DELETED).replace("{0}", themeName),
@@ -865,7 +917,7 @@ export function ThemeManagementPanel({
         source={source}
         error={createError}
         busy={creating}
-        disabled={disabled || deleting != null}
+        disabled={disabled || deleting != null || themesLoading}
         onNameChange={(value) => {
           setNewName(value);
           setCreateError(null);

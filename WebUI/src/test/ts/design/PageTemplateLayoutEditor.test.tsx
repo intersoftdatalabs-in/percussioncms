@@ -3326,6 +3326,94 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       ).toBe(true);
     });
   });
+
+  it("disables region CSS controls while a theme deletion is pending (#9895 review)", async () => {
+    let resolveDelete: (() => void) | undefined;
+    deleteTheme.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        resolveDelete = resolve;
+      }),
+    );
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-name-0"),
+      ).toBeTruthy();
+    });
+    // Wait for the region CSS initial load to settle so the theme panel
+    // entry is reachable and the region CSS controls start enabled.
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-theme-manage-open",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-region-css-prop-value-0",
+          ) as HTMLInputElement
+        ).disabled,
+      ).toBe(false);
+    });
+
+    // Delete perc-alt (not the layout's selected theme) from the theme
+    // panel and keep the DELETE request pending.
+    fireEvent.click(screen.getByTestId("design-layout-theme-manage-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-1")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-ok")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-ok"));
+    await waitFor(() => {
+      expect(deleteTheme).toHaveBeenCalledWith("perc-alt");
+    });
+
+    // While themePanelBusy, region CSS edits must be disabled instead of
+    // being accepted and then silently discarded on completion.
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-region-css-prop-name-0",
+          ) as HTMLInputElement
+        ).disabled,
+      ).toBe(true);
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-region-css-prop-value-0",
+          ) as HTMLInputElement
+        ).disabled,
+      ).toBe(true);
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-region-css-save",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+    });
+
+    await act(async () => {
+      resolveDelete?.();
+    });
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-region-css-prop-value-0",
+          ) as HTMLInputElement
+        ).disabled,
+      ).toBe(false);
+    });
+  });
 });
 
 function makeDataTransfer() {

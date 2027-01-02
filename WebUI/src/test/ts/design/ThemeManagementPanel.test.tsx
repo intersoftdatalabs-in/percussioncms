@@ -478,6 +478,157 @@ describe("ThemeManagementPanel (#9822)", () => {
     });
   });
 
+  it("disables theme creation while the initial catalog is loading (#9895 review)", async () => {
+    let resolveInitial:
+      | ((value: typeof THEMES) => void)
+      | undefined;
+    listThemes
+      .mockReset()
+      .mockReturnValueOnce(
+        new Promise<typeof THEMES>((resolve) => {
+          resolveInitial = resolve;
+        }),
+      );
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-create-submit")).toBeTruthy();
+    });
+    const submit = screen.getByTestId(
+      "design-theme-create-submit",
+    ) as HTMLButtonElement;
+    const nameInput = screen.getByTestId(
+      "design-theme-create-name",
+    ) as HTMLInputElement;
+    const sourceSelect = screen.getByTestId(
+      "design-theme-create-source",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(submit.disabled).toBe(true);
+      expect(nameInput.disabled).toBe(true);
+      expect(sourceSelect.disabled).toBe(true);
+    });
+    fireEvent.change(nameInput, { target: { value: "qa-new" } });
+    fireEvent.click(submit);
+    expect(createTheme).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveInitial?.(THEMES);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-row-0")).toBeTruthy();
+      expect(submit.disabled).toBe(false);
+    });
+  });
+
+  it("ignores a superseded catalog response so a newer refresh is not overwritten (#9895 review)", async () => {
+    const postDeleteThemes = [
+      { name: "perc-default" },
+      { name: "qa-new" },
+    ];
+    let resolveStale:
+      | ((value: typeof THEMES) => void)
+      | undefined;
+    listThemes
+      .mockReset()
+      .mockResolvedValueOnce(THEMES)
+      // Post-create refresh fails, surfacing the Retry button.
+      .mockRejectedValueOnce(new Error("themes down"))
+      // Retry load stays pending (the slow, soon-to-be-stale response).
+      .mockReturnValueOnce(
+        new Promise<typeof THEMES>((resolve) => {
+          resolveStale = resolve;
+        }),
+      )
+      // Post-delete refresh finishes first and must win.
+      .mockResolvedValueOnce(postDeleteThemes);
+    const { onThemesChanged } = renderPanel();
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-row-0")).toBeTruthy();
+    });
+
+    // Create qa-new; its refresh fails so Retry becomes available.
+    fireEvent.change(screen.getByTestId("design-theme-create-name"), {
+      target: { value: "qa-new" },
+    });
+    fireEvent.click(screen.getByTestId("design-theme-create-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-panel-retry")).toBeTruthy();
+    });
+
+    // Start the slow retry load, then delete perc-alt while it is pending;
+    // the post-delete refresh is the newer catalog response.
+    fireEvent.click(screen.getByTestId("design-theme-panel-retry"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-1")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-ok")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-ok"));
+    await waitFor(() => {
+      expect(deleteTheme).toHaveBeenCalledWith("perc-alt");
+      expect(screen.getByTestId("design-theme-name-1").textContent).toBe(
+        "qa-new",
+      );
+    });
+    expect(onThemesChanged).toHaveBeenLastCalledWith(postDeleteThemes);
+
+    // The stale retry response resolving late must not resurrect perc-alt
+    // or overwrite the editor catalog with the older rows.
+    await act(async () => {
+      resolveStale?.(THEMES);
+    });
+    expect(screen.getByTestId("design-theme-name-0").textContent).toBe(
+      "perc-default",
+    );
+    expect(screen.getByTestId("design-theme-name-1").textContent).toBe(
+      "qa-new",
+    );
+    expect(screen.queryByTestId("design-theme-row-2")).toBeNull();
+    expect(onThemesChanged).toHaveBeenLastCalledWith(postDeleteThemes);
+  });
+
+  it("clears the creation source when the selected source theme is deleted (#9895 review)", async () => {
+    listThemes
+      .mockReset()
+      .mockResolvedValueOnce(THEMES)
+      .mockResolvedValueOnce([{ name: "perc-default" }])
+      .mockResolvedValueOnce([
+        { name: "perc-default" },
+        { name: "after-delete" },
+      ]);
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-row-1")).toBeTruthy();
+    });
+    const sourceSelect = screen.getByTestId(
+      "design-theme-create-source",
+    ) as HTMLSelectElement;
+    fireEvent.change(sourceSelect, { target: { value: "perc-alt" } });
+    expect(sourceSelect.value).toBe("perc-alt");
+
+    fireEvent.click(screen.getByTestId("design-theme-delete-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-ok")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-ok"));
+    await waitFor(() => {
+      expect(deleteTheme).toHaveBeenCalledWith("perc-alt");
+      expect(sourceSelect.value).toBe("");
+    });
+    expect(sourceSelect.querySelector('option[value="perc-alt"]')).toBeNull();
+
+    // Creating now sends no source instead of the deleted theme name.
+    fireEvent.change(screen.getByTestId("design-theme-create-name"), {
+      target: { value: "after-delete" },
+    });
+    fireEvent.click(screen.getByTestId("design-theme-create-submit"));
+    await waitFor(() => {
+      expect(createTheme).toHaveBeenCalledWith("after-delete", undefined);
+    });
+  });
+
   it("closes via the close button and disables mutations when disabled", async () => {
     const { onClose } = renderPanel({ disabled: true });
     await waitFor(() => {
