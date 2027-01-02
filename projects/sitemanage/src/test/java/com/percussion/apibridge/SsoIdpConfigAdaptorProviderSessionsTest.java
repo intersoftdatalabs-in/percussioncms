@@ -50,6 +50,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -336,14 +338,15 @@ class SsoIdpConfigAdaptorProviderSessionsTest {
   }
 
   @Test
-  void pendingCancelFailureFinishesEnforcementAndThrowsRetryablyWithoutSuccessAudit() {
+  void pendingCancelFailureKeepsRegistrationsIntactAndRetryCompletesKill() {
     adaptor.saveConfig("okta", oidcBody());
     long now = System.currentTimeMillis();
     long expiry = now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
     record("reg-alice", OIDC, "okta", "sub-alice", "sid-a", "alice", now - 2_000L, expiry);
     record("reg-bob", OIDC, "okta", "sub-bob", "sid-b", "bob", now - 1_000L, expiry);
     when(securityDao.cancelPendingLoginTxForUser("alice"))
-        .thenThrow(new RuntimeException("pending-cancel outage"));
+        .thenThrow(new RuntimeException("pending-cancel outage"))
+        .thenReturn(1);
 
     IllegalStateException ex =
         assertThrows(
@@ -351,11 +354,136 @@ class SsoIdpConfigAdaptorProviderSessionsTest {
 
     assertTrue(ex.getMessage().contains("retry"));
     // The remaining enforcement steps still ran for every affected account (no account left
-    // signed in) and the provider registrations were removed.
+    // signed in), but enforcement runs BEFORE deletion now (#9944): both claimed registrations
+    // stay intact so the retry below re-finds and re-attempts them.
     verify(securityDao).incrementSessionVersion("alice");
     verify(securityDao).incrementSessionVersion("bob");
-    assertTrue(store.findSessionRegistrationsByProvider("okta", now).isEmpty());
+    assertEquals(2, store.findSessionRegistrationsByProvider("okta", now).size());
     // No success audit event is emitted on the failed path.
     assertTrue(recordsWithCode("SSO-2014").isEmpty());
+
+    // Retry (cancel now succeeds) completes the kill: registrations removed, one success audit.
+    SsoIdpSessionRevocationResult retry = adaptor.revokeAllActiveSessions("okta");
+    assertTrue(retry.isSuccess());
+    assertEquals(2, retry.getRegistrationsRemoved());
+    assertTrue(store.findSessionRegistrationsByProvider("okta", now).isEmpty());
+    assertEquals(1, recordsWithCode("SSO-2014").size());
+  }
+
+  @Test
+  void incrementSessionVersionFailureKeepsRegistrationsAndRetryCompletesKill() {
+    adaptor.saveConfig("okta", oidcBody());
+    long now = System.currentTimeMillis();
+    long expiry = now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    record("reg-alice", OIDC, "okta", "sub-alice", "sid-a", "alice", now - 2_000L, expiry);
+    record("reg-bob", OIDC, "okta", "sub-bob", "sid-b", "bob", now - 1_000L, expiry);
+    when(securityDao.incrementSessionVersion("alice"))
+        .thenThrow(new RuntimeException("session-version outage"))
+        .thenReturn(1L);
+
+    IllegalStateException ex =
+        assertThrows(
+            IllegalStateException.class, () -> adaptor.revokeAllActiveSessions("okta"));
+
+    assertTrue(ex.getMessage().contains("retry"));
+    // Bob (after alice in the pass) was still enforced despite alice's bump failure, and BOTH
+    // claimed registrations remain — the pre-#9944 code deleted them first, so this retry would
+    // have reported success over bob's surviving session.
+    verify(securityDao).incrementSessionVersion("bob");
+    assertEquals(2, store.findSessionRegistrationsByProvider("okta", now).size());
+    assertTrue(recordsWithCode("SSO-2014").isEmpty());
+
+    SsoIdpSessionRevocationResult retry = adaptor.revokeAllActiveSessions("okta");
+    assertTrue(retry.isSuccess());
+    assertEquals(2, retry.getRegistrationsRemoved());
+    assertEquals(2, retry.getAffectedUsers());
+    // Alice's bump is re-attempted on the retry (twice total); bob is bumped again too.
+    verify(securityDao, times(2)).incrementSessionVersion("alice");
+    assertTrue(store.findSessionRegistrationsByProvider("okta", now).isEmpty());
+    assertEquals(1, recordsWithCode("SSO-2014").size());
+  }
+
+  @Test
+  void concurrentRegistrationDuringEnforcementIsEnforcedAndRemovedOnNextPass() {
+    adaptor.saveConfig("okta", oidcBody());
+    long now = System.currentTimeMillis();
+    long expiry = now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    record("reg-alice", OIDC, "okta", "sub-alice", "sid-a", "alice", now - 2_000L, expiry);
+    record("reg-bob", OIDC, "okta", "sub-bob", "sid-b", "bob", now - 1_000L, expiry);
+    // A sign-in completing concurrently DURING enforcement (after the claim snapshot) registers
+    // mallory. The claimed delete must not silently lose her row (#9944): the next pass enforces
+    // and removes her, and success counts include her.
+    AtomicBoolean concurrentRegistered = new AtomicBoolean(false);
+    when(securityDao.incrementSessionVersion("alice"))
+        .thenAnswer(
+            invocation -> {
+              if (concurrentRegistered.compareAndSet(false, true)) {
+                record(
+                    "reg-mallory",
+                    OIDC,
+                    "okta",
+                    "sub-mallory",
+                    "sid-m",
+                    "mallory",
+                    System.currentTimeMillis(),
+                    expiry);
+              }
+              return 1L;
+            });
+
+    SsoIdpSessionRevocationResult result = adaptor.revokeAllActiveSessions("okta");
+
+    assertTrue(result.isSuccess());
+    assertEquals(3, result.getRegistrationsRemoved());
+    assertEquals(3, result.getAffectedUsers());
+    verify(securityDao).incrementSessionVersion("mallory");
+    assertTrue(store.findSessionRegistrationsByProvider("okta", now).isEmpty());
+    assertEquals(1, recordsWithCode("SSO-2014").size());
+  }
+
+  @Test
+  void survivorsAfterExhaustedPassesFailRetryablyAndRemainDetectable() {
+    adaptor.saveConfig("okta", oidcBody());
+    long now = System.currentTimeMillis();
+    long expiry = now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    record("reg-alice", OIDC, "okta", "sub-alice", "sid-a", "alice", now - 1_000L, expiry);
+    // Every enforcement registers yet another session for the provider, so each bounded pass
+    // deletes its claim but a survivor always remains. The switch must NOT claim a full kill:
+    // it fails retryably, emits no success audit, and leaves the survivor row detectable.
+    AtomicBoolean keepRegistering = new AtomicBoolean(true);
+    AtomicInteger sequence = new AtomicInteger();
+    when(securityDao.incrementSessionVersion(org.mockito.ArgumentMatchers.anyString()))
+        .thenAnswer(
+            invocation -> {
+              if (keepRegistering.get()) {
+                int n = sequence.incrementAndGet();
+                record(
+                    "reg-survivor-" + n,
+                    OIDC,
+                    "okta",
+                    "sub-survivor-" + n,
+                    "sid-s" + n,
+                    "survivor" + n,
+                    System.currentTimeMillis(),
+                    expiry);
+              }
+              return 1L;
+            });
+
+    IllegalStateException ex =
+        assertThrows(
+            IllegalStateException.class, () -> adaptor.revokeAllActiveSessions("okta"));
+
+    assertTrue(ex.getMessage().contains("retry"));
+    assertTrue(recordsWithCode("SSO-2014").isEmpty());
+    assertEquals(1, store.findSessionRegistrationsByProvider("okta", now).size());
+
+    // Once the churn stops, a retry kills the detectable survivor and audits success once.
+    keepRegistering.set(false);
+    SsoIdpSessionRevocationResult retry = adaptor.revokeAllActiveSessions("okta");
+    assertTrue(retry.isSuccess());
+    assertEquals(1, retry.getRegistrationsRemoved());
+    assertTrue(store.findSessionRegistrationsByProvider("okta", now).isEmpty());
+    assertEquals(1, recordsWithCode("SSO-2014").size());
   }
 }

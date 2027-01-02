@@ -1060,16 +1060,18 @@ every active SSO session belonging to one configured provider without affecting 
   step-up prompt and retries once verified). On success the response reports counts only
   (`registrationsRemoved`, `affectedUsers`, `localSessionsTerminated`,
   `pendingLoginTxCancelled`) and the UI shows a localized success banner.
-- **Enforcement:** only the target provider's shared session registrations are removed (and
-  per-row subject tombstones recorded); other providers' sessions are unaffected. A
-  provider-wide revocation tombstone blocks any in-flight sign-in for that provider that started
-  before the switch, even for accounts with no registration row yet. For each affected account
-  (an account with at least one removed registration), after the registration deletion commits:
+- **Enforcement:** a provider-wide revocation tombstone blocks any in-flight sign-in for that
+  provider that started before the switch, even for accounts with no registration row yet. For
+  each affected account (an account with at least one claimed registration for the provider),
   pending MFA/passkey login transactions are cancelled cluster-wide, `SESSION_VERSION` is bumped
   so any remaining session for that account ends at its next request on every node, and this
-  node's local SSO sessions for the account are terminated. A pending login-transaction
-  cancellation failure still runs the remaining steps and returns a retryable HTTP `409` without
-  reporting success or writing an audit event.
+  node's local SSO sessions for the account are terminated — all before any claimed registration
+  is deleted. Only after enforcement succeeds are exactly those claimed registrations removed
+  (and per-row subject tombstones recorded); other providers' sessions are unaffected, and a
+  session that completes concurrently during the switch is enforced and removed on a following
+  pass. An enforcement failure still runs the remaining accounts and steps, leaves the claimed
+  registrations intact so the switch can simply be retried, and returns a retryable HTTP `409`
+  without reporting success or writing a success audit event.
 - **Audit:** a successful kill switch emits a structured `SSO-2014` audit event with the
   provider id as the target and counts only in the detail — never user names, subjects, session
   keys, or tokens.

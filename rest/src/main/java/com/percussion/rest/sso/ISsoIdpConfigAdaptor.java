@@ -369,11 +369,12 @@ public interface ISsoIdpConfigAdaptor {
    * {@code 428}). Removes only the target provider's registrations (other providers' sessions
    * are unaffected), records a provider-wide revocation tombstone so in-flight sign-ins started
    * before the switch cannot complete on any node, cancels pending MFA/passkey login
-   * transactions for the affected accounts, bumps {@code SESSION_VERSION} for each affected
-   * account after the registration deletion commits, terminates this node's local SSO sessions
-   * for those accounts, and emits a structured SSO audit event with counts only. A pending
-   * login-transaction cancellation failure still finishes the remaining enforcement steps and
-   * then throws a retryable {@code IllegalStateException} (HTTP 409, no success audit). The
+   * transactions for the affected accounts and bumps {@code SESSION_VERSION} for each affected
+   * account before any claimed registration is deleted, terminates this node's local SSO sessions
+   * for those accounts, deletes exactly the enforced registrations, and emits a structured SSO
+   * audit event with counts only. An enforcement failure still finishes the remaining accounts
+   * and steps, leaves the claimed registrations intact for a retry, and then throws a retryable
+   * {@code IllegalStateException} (HTTP 409, no success audit). The
    * default implementation exists only so existing test stubs keep compiling; the sitemanage
    * production adaptor overrides it.
    *
@@ -381,7 +382,7 @@ public interface ISsoIdpConfigAdaptor {
    * @return counts-only revocation outcome
    * @throws IllegalArgumentException invalid provider id (HTTP 400)
    * @throws jakarta.ws.rs.WebApplicationException 403 non-Admin, 404 unknown provider, 409 store
-   *     unavailable or retryable pending-login cancellation failure, 428 step-up required
+   *     unavailable or retryable enforcement failure, 428 step-up required
    */
   default SsoIdpSessionRevocationResult revokeAllActiveSessions(String id) {
     throw new jakarta.ws.rs.WebApplicationException(

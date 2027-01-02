@@ -26,6 +26,7 @@ import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.IPSSsoStateStore.SamlConsumeOutcome;
 import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -552,5 +553,75 @@ class PSInMemorySsoStateStoreTest {
 
     assertEquals(0, store.removeSessionRegistrationsByProvider("corp", forcedAt + 1));
     assertEquals(0, store.removeSessionRegistrationsByProvider("  ", forcedAt));
+  }
+
+  @Test
+  void claimedRemovalDeletesExactlyTheSnapshotRowsAndConcurrentRegistrationsSurvive() {
+    // #9944: the kill switch enforces a claim snapshot first, then deletes exactly those rows.
+    // A registration created after the snapshot (concurrent sign-in) is not in the claim and must
+    // survive — detectably — instead of being silently deleted by a find-then-delete race.
+    PSInMemorySsoStateStore store = new PSInMemorySsoStateStore();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    long forcedAt = NOW + 60_000L;
+    store.recordSessionRegistration("reg-claim-a", OIDC, "corp", "sub-a", "sid-a", "alice", NOW, expiry);
+    store.recordSessionRegistration("reg-claim-b", OIDC, "corp", "sub-b", "sid-b", "bob", NOW, expiry);
+    store.recordSessionRegistration(
+        "reg-claim-other", OIDC, "other", "sub-other", "sid-o", "olga", NOW, expiry);
+
+    var claims = store.findSessionRegistrationClaimsByProvider("corp", forcedAt);
+    assertEquals(2, claims.size());
+    assertEquals(IPSSsoStateStore.sha256Hex("reg-claim-a"), claims.get(0).registrationIdHash());
+    assertEquals("alice", claims.get(0).userName());
+
+    // Concurrent registration after the snapshot, plus a claimed hash offered for the wrong
+    // provider: neither may be deleted by the claimed removal for "corp".
+    store.recordSessionRegistration(
+        "reg-concurrent", OIDC, "corp", "sub-concurrent", "sid-c", "mallory", forcedAt, expiry);
+    List<String> hashes =
+        new java.util.ArrayList<>(claims.stream().map(c -> c.registrationIdHash()).toList());
+    hashes.add(IPSSsoStateStore.sha256Hex("reg-claim-other"));
+    hashes.add(" ");
+    hashes.add(null);
+
+    assertEquals(2, store.removeClaimedSessionRegistrationsByProvider("corp", forcedAt + 1, hashes));
+
+    var remaining = store.findSessionRegistrationsByProvider("corp", forcedAt + 1);
+    assertEquals(1, remaining.size());
+    assertEquals("mallory", remaining.get(0).userName());
+    assertEquals(1, store.findSessionRegistrationsByProvider("other", forcedAt + 1).size());
+    // Subject tombstones were recorded for the claimed rows only.
+    assertTrue(store.isSessionRevoked(OIDC, "corp", "sub-a", "sid-new", NOW, forcedAt + 2));
+    assertFalse(store.isSessionRevoked(OIDC, "corp", "sub-concurrent", "sid-new", NOW, forcedAt + 2));
+    // Blank provider / empty or null claims remove nothing.
+    assertEquals(0, store.removeClaimedSessionRegistrationsByProvider(" ", forcedAt, hashes));
+    assertEquals(0, store.removeClaimedSessionRegistrationsByProvider("corp", forcedAt, List.of()));
+    assertEquals(0, store.removeClaimedSessionRegistrationsByProvider("corp", forcedAt, null));
+    assertEquals(1, store.findSessionRegistrationsByProvider("corp", forcedAt + 1).size());
+  }
+
+  @Test
+  void wildcardTombstoneSurvivesNonWildcardCapChurnAndExpiresByTtlOnly() {
+    // #9944: per-row tombstones count toward the 10k cap, but a full wildcard (provider-wide
+    // kill-switch tombstone) is exempt from cap eviction — otherwise clearing a provider with
+    // 10k rows would evict the wildcard and resurrect the kill.
+    PSInMemorySsoStateStore store = new PSInMemorySsoStateStore();
+    String provider = "corp";
+    long start = NOW;
+    // Wildcard is the OLDEST tombstone and expires at NOW+25_000 (before the non-wildcards).
+    store.recordSessionRevocation(OIDC, provider, null, null, NOW, NOW + 25_000L);
+    for (int i = 0; i < IPSSsoStateStore.MAX_SESSION_REVOCATIONS; i++) {
+      store.recordSessionRevocation(
+          OIDC, provider, "sub-" + i, null, NOW + 1L + i, NOW + 900_000L);
+    }
+    // One overflow insert evicts the oldest NON-wildcard (sub-0), never the wildcard.
+    store.recordSessionRevocation(OIDC, provider, "sub-overflow", null, NOW + 20_000L, NOW + 900_000L);
+
+    assertEquals(IPSSsoStateStore.MAX_SESSION_REVOCATIONS + 1, store.sessionRevocationCount());
+    // Wildcard still revokes an arbitrary in-flight subject started before the kill switch.
+    assertTrue(store.isSessionRevoked(OIDC, provider, "brand-new-subject", "sid-x", start, NOW + 21_000L));
+    // After the wildcard expires (and is pruned on read), sub-0 is gone while sub-1/overflow live.
+    assertFalse(store.isSessionRevoked(OIDC, provider, "sub-0", "sid-x", start, NOW + 26_000L));
+    assertTrue(store.isSessionRevoked(OIDC, provider, "sub-1", "sid-x", start, NOW + 26_000L));
+    assertTrue(store.isSessionRevoked(OIDC, provider, "sub-overflow", "sid-x", start, NOW + 26_000L));
   }
 }

@@ -814,17 +814,17 @@ public class SsoIdpConfigsResource {
       summary = "Emergency kill switch: revoke all active SSO sessions for one provider (#9911)",
       description =
           "Admin. Revokes every live SSO session registration for the named provider and ends"
-              + " the affected accounts' remaining sessions: shared registrations for this"
-              + " provider are removed (other providers are unaffected), a provider-wide"
-              + " revocation tombstone blocks in-flight sign-ins started before the switch,"
-              + " pending MFA/passkey login transactions for affected accounts are cancelled,"
-              + " SESSION_VERSION is bumped for each affected account after the registration"
-              + " deletion commits, this node's local SSO sessions for those accounts are"
-              + " terminated, and a structured SSO-2014 audit event (counts only) is emitted."
-              + " Requires recent Admin step-up MFA when enrolled (HTTP 428). A pending"
-              + " login-transaction cancellation failure still runs the remaining steps and"
-              + " returns a retryable HTTP 409 without a success audit. No request body is"
-              + " required.",
+              + " the affected accounts' remaining sessions: a provider-wide revocation"
+              + " tombstone blocks in-flight sign-ins started before the switch, pending"
+              + " MFA/passkey login transactions for affected accounts are cancelled and"
+              + " SESSION_VERSION is bumped for each affected account before any claimed"
+              + " registration is deleted, this node's local SSO sessions for those accounts are"
+              + " terminated, exactly the enforced shared registrations for this provider are"
+              + " removed (other providers are unaffected), and a structured SSO-2014 audit"
+              + " event (counts only) is emitted. Requires recent Admin step-up MFA when"
+              + " enrolled (HTTP 428). An enforcement failure still runs the remaining accounts"
+              + " and steps, leaves the claimed registrations intact for a retry, and returns a"
+              + " retryable HTTP 409 without a success audit. No request body is required.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -837,8 +837,8 @@ public class SsoIdpConfigsResource {
         @ApiResponse(
             responseCode = "409",
             description =
-                "SSO session store unavailable, or pending login transaction cancellation failed"
-                    + " (retryable — no success is reported in either case)"),
+                "SSO session store unavailable, or provider session enforcement did not fully"
+                    + " complete (retryable — no success is reported in either case)"),
         @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")

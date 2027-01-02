@@ -136,9 +136,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       "Admin role required to revoke active SSO sessions for an identity provider";
 
   /**
-   * Upper bound on shared-registration removal passes for one provider kill switch (#9911): a
-   * sign-in that completes while the switch is running is caught and its account included on
-   * the next pass, while a broken store cannot loop indefinitely.
+   * Upper bound on shared-registration claim/enforce/delete passes for one provider kill switch
+   * (#9911/#9944): a sign-in that completes while the switch is running is caught, enforced, and
+   * deleted on the next pass, while a broken store cannot loop indefinitely — registrations left
+   * after the last pass fail the switch retryably instead of reporting success.
    */
   private static final int MAX_PROVIDER_REVOKE_PASSES = 3;
   static final String INVALID_ID = "Invalid identity provider id";
@@ -2273,24 +2274,27 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * accounts' remaining sessions:
    *
    * <ol>
-   *   <li>records a provider-wide wildcard revocation tombstone so an in-flight sign-in for this
-   *       provider that started before the switch (including one with no registration row yet)
-   *       cannot complete on any node;
-   *   <li>removes only this provider's shared session registrations (and per-row subject
-   *       tombstones), in bounded passes so a sign-in completing concurrently is caught, while
-   *       other providers' registrations are untouched;
-   *   <li>for each affected account, in the #9657/#9751 order after the registration deletion has
-   *       committed (no database row lock is held while local session monitors are acquired):
-   *       cancels pending MFA/passkey login transactions across the cluster, bumps {@code
-   *       SESSION_VERSION} (ending any remaining session at its next request on every node), and
-   *       terminates this node's local SSO sessions through {@link
-   *       SsoSessionRevocationSequence#terminateLocalSsoSessions(String)};
+   *   <li>claims this provider's shared session registrations (exact registration-id hashes) and,
+   *       for each affected account, enforces first — cancels pending MFA/passkey login
+   *       transactions across the cluster, bumps {@code SESSION_VERSION} (ending any remaining
+   *       session at its next request on every node), and terminates this node's local SSO
+   *       sessions through {@link SsoSessionRevocationSequence#terminateLocalSsoSessions(String)}
+   *       — all before any claimed registration is deleted (no database row lock is held while
+   *       local session monitors are acquired);
+   *   <li>only after enforcement succeeds for a claimed row, atomically deletes exactly those
+   *       claimed registrations (and records their per-row subject tombstones); other providers'
+   *       registrations are untouched, and a registration created concurrently after the claim
+   *       survives and is caught on a following bounded pass — or, if the passes are exhausted
+   *       with registrations remaining, is left intact and reported as an incomplete kill instead
+   *       of a success (#9944);
    *   <li>emits a structured {@code SSO-2014} audit event with counts only.
    * </ol>
    *
-   * <p>A pending login-transaction cancellation failure is never swallowed: the remaining
-   * enforcement steps still run so the account is not left signed in, then a retryable {@link
-   * IllegalStateException} surfaces a conflict (HTTP 409) and no success audit is emitted.
+   * <p>An enforcement failure (pending login-transaction cancellation or {@code SESSION_VERSION}
+   * bump) is never swallowed and never reported as success: the remaining accounts and steps still
+   * run so no account is knowingly left signed in, the claimed registrations stay intact so a
+   * retry re-finds and re-attempts them, then a retryable {@link IllegalStateException} surfaces a
+   * conflict (HTTP 409) and no success audit is emitted.
    */
   @Override
   public SsoIdpSessionRevocationResult revokeAllActiveSessions(String id) {
@@ -2323,59 +2327,94 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         startedAt,
         startedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS);
-    // Shared registrations for the target provider only. Each store call commits on its own
-    // before local session monitors are acquired (#9657 lock-order separation): holding
-    // registration-deletion row locks across local termination would invert lock order against
-    // a concurrent OIDC/SAML callback that holds its session monitor while writing a
-    // registration row. Bounded passes close the register-after-snapshot race: a sign-in that
-    // completes while the switch runs is removed and its account included on the next pass.
+    // Claim -> enforce -> claimed-delete per pass (#9944). Shared registrations for the target
+    // provider only. Each store call commits on its own and no database row lock is held while
+    // local session monitors are acquired (#9657 lock-order separation): enforcement happens
+    // between the claim snapshot read and the claimed delete, neither of which holds locks across
+    // it. Enforcement BEFORE deletion is the retry contract: if any enforcement step fails, the
+    // claimed rows stay intact, no success is reported, and a retry re-finds and re-attempts them
+    // (already-bumped accounts are simply bumped again). Bounded passes close the
+    // register-after-claim race: a sign-in that completes while the switch runs survives the
+    // claimed delete (it is not in the claim), is enforced and deleted on the next pass, and —
+    // if passes run out with rows remaining — fails the switch retryably below instead of being
+    // silently lost.
     Set<String> affectedUsers = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     int registrationsRemoved = 0;
+    int localSessionsTerminated = 0;
+    int pendingLoginTxCancelled = 0;
+    boolean killComplete = false;
     for (int pass = 0; pass < MAX_PROVIDER_REVOKE_PASSES; pass++) {
-      long now = System.currentTimeMillis();
-      for (IPSSsoStateStore.ProviderSessionSummary row :
-          store.findSessionRegistrationsByProvider(providerKey, now)) {
+      List<IPSSsoStateStore.ProviderSessionRegistrationClaim> claimedRows =
+          store.findSessionRegistrationClaimsByProvider(
+              providerKey, System.currentTimeMillis());
+      if (claimedRows == null || claimedRows.isEmpty()) {
+        killComplete = true;
+        break;
+      }
+      Set<String> passUsers = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+      List<String> claimedHashes = new ArrayList<>(claimedRows.size());
+      for (IPSSsoStateStore.ProviderSessionRegistrationClaim row : claimedRows) {
+        claimedHashes.add(row.registrationIdHash());
         String user = row.userName() == null ? null : row.userName().trim();
         if (user != null && !user.isEmpty()) {
+          passUsers.add(user);
           affectedUsers.add(user);
         }
       }
-      int cleared = store.removeSessionRegistrationsByProvider(providerKey, now);
-      registrationsRemoved += cleared;
-      if (cleared == 0) {
-        break;
-      }
-    }
-    // Per-affected-account enforcement in the #9657/#9751 order (pending-login-tx cancel,
-    // SESSION_VERSION bump, local SSO termination). A pending-cancel failure is never swallowed:
-    // the remaining steps still run so the account is not left signed in, then a retryable
-    // IllegalStateException surfaces a 409 without a success audit.
-    int localSessionsTerminated = 0;
-    int pendingLoginTxCancelled = 0;
-    RuntimeException pendingCancelFailure = null;
-    for (String user : affectedUsers) {
-      try {
-        pendingLoginTxCancelled += securityDao.cancelPendingLoginTxForUser(user);
-      } catch (RuntimeException ex) {
-        if (pendingCancelFailure == null) {
-          pendingCancelFailure = ex;
+      // Per-affected-account enforcement in the #9657/#9751 order (pending-login-tx cancel,
+      // SESSION_VERSION bump, local SSO termination). A failure of either shared-store step is
+      // never swallowed: the remaining steps and accounts still run so no account is knowingly
+      // left signed in, then the claimed registrations are kept intact and a retryable
+      // IllegalStateException surfaces a 409 without a success audit.
+      RuntimeException enforcementFailure = null;
+      for (String user : passUsers) {
+        try {
+          pendingLoginTxCancelled += securityDao.cancelPendingLoginTxForUser(user);
+        } catch (RuntimeException ex) {
+          if (enforcementFailure == null) {
+            enforcementFailure = ex;
+          }
+          log.error(
+              "Pending login transaction cancellation failed for an account during the provider"
+                  + " kill switch ({}): {}",
+              providerKey,
+              ex.getMessage(),
+              ex);
         }
-        log.error(
-            "Pending login transaction cancellation failed for an account during the provider"
-                + " kill switch ({}): {}",
-            providerKey,
-            ex.getMessage(),
-            ex);
+        try {
+          securityDao.incrementSessionVersion(user);
+        } catch (RuntimeException ex) {
+          if (enforcementFailure == null) {
+            enforcementFailure = ex;
+          }
+          log.error(
+              "Session-version bump failed for an account during the provider kill switch ({}): {}",
+              providerKey,
+              ex.getMessage(),
+              ex);
+        }
+        localSessionsTerminated +=
+            SsoSessionRevocationSequence.terminateLocalSsoSessions(user);
       }
-      securityDao.incrementSessionVersion(user);
-      localSessionsTerminated +=
-          SsoSessionRevocationSequence.terminateLocalSsoSessions(user);
+      if (enforcementFailure != null) {
+        throw new IllegalStateException(
+            "Failed to fully enforce provider session revocation for an affected account during"
+                + " the provider kill switch; the claimed registrations were left intact and the"
+                + " revocation did not fully complete — retry it.",
+            enforcementFailure);
+      }
+      registrationsRemoved +=
+          store.removeClaimedSessionRegistrationsByProvider(
+              providerKey, System.currentTimeMillis(), claimedHashes);
     }
-    if (pendingCancelFailure != null) {
-      throw new IllegalStateException(
-          "Failed to cancel pending login transactions for an affected account during the"
-              + " provider kill switch; the revocation did not fully complete — retry it.",
-          pendingCancelFailure);
+    if (!killComplete) {
+      List<IPSSsoStateStore.ProviderSessionRegistrationClaim> survivors =
+          store.findSessionRegistrationClaimsByProvider(providerKey, System.currentTimeMillis());
+      if (survivors != null && !survivors.isEmpty()) {
+        throw new IllegalStateException(
+            "Provider session registrations remain after the provider kill switch passes; the"
+                + " revocation did not fully complete — retry it.");
+      }
     }
     auditSso(
         SsoAuditErrorCodes.PROVIDER_SESSIONS_REVOKED,

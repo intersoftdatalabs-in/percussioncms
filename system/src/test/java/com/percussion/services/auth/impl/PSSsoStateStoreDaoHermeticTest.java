@@ -33,10 +33,14 @@ import com.percussion.services.auth.sso.PSSsoSamlLoginState;
 import com.percussion.testing.hermetic.PSHermeticH2SpringTestSupport;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Hermetic H2 proof of the database-backed SSO state store (#9533/#9534/#9658): two DAO instances
@@ -703,5 +707,130 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
             forcedAt + 1));
     assertEquals(0, nodeB.removeSessionRegistrationsByProvider(provider, forcedAt + 1));
     assertEquals(0, nodeB.removeSessionRegistrationsByProvider("  ", forcedAt));
+  }
+
+  @Test
+  public void claimedRemovalDeletesExactlySnapshotRowsAcrossNodes() {
+    // #9944: claim snapshot on node B (full hashes), concurrent registration after the snapshot,
+    // then claimed removal on node B deletes only the snapshot rows — the concurrent row and the
+    // other provider's row survive, visible from node A after "restart".
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String provider = unique("provider-claim-");
+    String otherProvider = unique("provider-claim-other-");
+    String regA = "reg-claim-a-" + UUID.randomUUID();
+    String regB = "reg-claim-b-" + UUID.randomUUID();
+    String regConcurrent = "reg-claim-concurrent-" + UUID.randomUUID();
+    String regOther = "reg-claim-other-" + UUID.randomUUID();
+    nodeA.recordSessionRegistration(
+        regA, IPSSsoStateStore.SessionProtocol.OIDC, provider, "sub-claim-a", "sid-a",
+        "claimUserA9944", NOW, expiry);
+    nodeA.recordSessionRegistration(
+        regB, IPSSsoStateStore.SessionProtocol.OIDC, provider, "sub-claim-b", "sid-b",
+        "claimUserB9944", NOW + 500L, expiry);
+    nodeA.recordSessionRegistration(
+        regOther, IPSSsoStateStore.SessionProtocol.OIDC, otherProvider, "sub-other", "sid-o",
+        "claimUserOther9944", NOW, expiry);
+
+    long forcedAt = NOW + 5_000L;
+    var claims = nodeB.findSessionRegistrationClaimsByProvider(provider, forcedAt);
+    assertEquals(2, claims.size());
+    assertEquals(IPSSsoStateStore.sha256Hex(regA), claims.get(0).registrationIdHash());
+    assertEquals("claimUserA9944", claims.get(0).userName());
+    assertTrue(nodeB.findSessionRegistrationClaimsByProvider("  ", NOW).isEmpty());
+    assertTrue(nodeB.findSessionRegistrationClaimsByProvider(null, NOW).isEmpty());
+
+    nodeA.recordSessionRegistration(
+        regConcurrent, IPSSsoStateStore.SessionProtocol.OIDC, provider, "sub-concurrent", "sid-c",
+        "claimUserConcurrent9944", forcedAt, expiry);
+    List<String> hashes = new ArrayList<>(claims.stream().map(c -> c.registrationIdHash()).toList());
+    hashes.add(IPSSsoStateStore.sha256Hex(regOther));
+    hashes.add(null);
+
+    assertEquals(
+        2, nodeB.removeClaimedSessionRegistrationsByProvider(provider, forcedAt + 1, hashes));
+    var remaining = newNode().findSessionRegistrationsByProvider(provider, forcedAt + 1);
+    assertEquals(1, remaining.size());
+    assertEquals("claimUserConcurrent9944", remaining.get(0).userName());
+    assertEquals(
+        1, newNode().findSessionRegistrationsByProvider(otherProvider, forcedAt + 1).size());
+    assertTrue(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, provider, "sub-claim-a", "sid-new", NOW,
+            forcedAt + 2));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, provider, "sub-concurrent", "sid-new", NOW,
+            forcedAt + 2));
+    assertEquals(
+        0, nodeB.removeClaimedSessionRegistrationsByProvider("  ", forcedAt, hashes));
+    assertEquals(0, nodeB.removeClaimedSessionRegistrationsByProvider(provider, forcedAt, null));
+  }
+
+  @Test
+  public void wildcardTombstoneSurvivesNonWildcardCapChurnInDao() {
+    // #9944: seeding 10k non-wildcard tombstones plus an older provider wildcard, then one
+    // overflow insert, must evict the oldest NON-wildcard — never the wildcard. Rows are seeded
+    // directly in one transaction (public-API seeding of 10k rows would be 10k transactions);
+    // the overflow insert and all assertions go through the public DAO paths.
+    PSSsoStateStoreDao dao = newNode();
+    // The hermetic database is shared across this class: clear deterministically first (same
+    // far-future prune the logout-jti capacity test uses).
+    dao.pruneExpired(NOW + 3_650L * 24L * 60L * 60L * 1000L);
+    String provider = unique("provider-wild-");
+    EntityManagerFactory emf = bean(EntityManagerFactory.class);
+    EntityManager em = SharedEntityManagerCreator.createSharedEntityManager(emf);
+    TransactionTemplate tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
+    tx.executeWithoutResult(
+        status -> {
+          PSSsoSessionRevocation wildcard = new PSSsoSessionRevocation();
+          wildcard.setRevocationIdHash(IPSSsoStateStore.sha256Hex("wild-" + provider));
+          wildcard.setProtocol(IPSSsoStateStore.SessionProtocol.OIDC.name());
+          wildcard.setProviderId(provider);
+          wildcard.setSubjectHash(null);
+          wildcard.setSessionKeyHash(null);
+          wildcard.setRecordedAt(new Date(NOW));
+          wildcard.setExpiresAt(new Date(NOW + 25_000L));
+          em.persist(wildcard);
+          for (int i = 0; i < IPSSsoStateStore.MAX_SESSION_REVOCATIONS; i++) {
+            PSSsoSessionRevocation row = new PSSsoSessionRevocation();
+            row.setRevocationIdHash(IPSSsoStateStore.sha256Hex("cap-" + provider + "-" + i));
+            row.setProtocol(IPSSsoStateStore.SessionProtocol.OIDC.name());
+            row.setProviderId(provider);
+            row.setSubjectHash(IPSSsoStateStore.sha256Hex("sub-" + i));
+            row.setSessionKeyHash(null);
+            row.setRecordedAt(new Date(NOW + 1L + i));
+            row.setExpiresAt(new Date(NOW + 900_000L));
+            em.persist(row);
+          }
+          em.flush();
+        });
+
+    assertTrue(
+        dao.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, provider, "brand-new-subject", "sid-x", NOW,
+            NOW + 21_000L));
+    dao.recordSessionRevocation(
+        IPSSsoStateStore.SessionProtocol.OIDC, provider, "sub-overflow", null, NOW + 20_000L,
+        NOW + 900_000L);
+
+    assertEquals(IPSSsoStateStore.MAX_SESSION_REVOCATIONS + 1, dao.sessionRevocationCount());
+    assertTrue(
+        dao.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, provider, "brand-new-subject", "sid-x", NOW,
+            NOW + 21_000L));
+    // After wildcard expiry (pruned on read), the evicted oldest non-wildcard is gone while the
+    // next-oldest and the overflow row remain.
+    assertFalse(
+        dao.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, provider, "sub-0", "sid-x", NOW, NOW + 26_000L));
+    assertTrue(
+        dao.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, provider, "sub-1", "sid-x", NOW, NOW + 26_000L));
+    assertTrue(
+        dao.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, provider, "sub-overflow", "sid-x", NOW,
+            NOW + 26_000L));
   }
 }
