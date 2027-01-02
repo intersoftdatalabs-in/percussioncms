@@ -36,13 +36,22 @@ import {
   isRichImageInsertable,
   isRichImagePick,
   isSafeRichUrl,
+  isValidRichImageDimension,
+  isValidRichLinkTarget,
   outdentRichBlock,
   removeRichLink,
   restoreRichSelection,
+  RICH_IMAGE_DIMENSION_MAX,
+  richAttributeState,
   richInlineState,
   sanitizeRichDom,
   sanitizeRichHtml,
   setRichBlockFormat,
+  setRichImageAlt,
+  setRichImageDimension,
+  setRichImageTitle,
+  setRichLinkTarget,
+  setRichLinkTitle,
   setRichTextAlign,
   toggleRichBlockquote,
   toggleRichCodeBlock,
@@ -2446,6 +2455,235 @@ describe("richTextCommands", () => {
       expect(el.innerHTML).toBe(before);
       clearSelection();
       el.remove();
+    });
+  });
+
+  describe("link and image attribute inspector commands (#9823)", () => {
+    it("validates link targets and image dimensions", () => {
+      expect(isValidRichLinkTarget("")).toBe(true);
+      expect(isValidRichLinkTarget("_blank")).toBe(true);
+      expect(isValidRichLinkTarget("_self")).toBe(true);
+      expect(isValidRichLinkTarget("_parent")).toBe(true);
+      expect(isValidRichLinkTarget("_top")).toBe(true);
+      expect(isValidRichLinkTarget(" _blank ")).toBe(true);
+      expect(isValidRichLinkTarget("_bogus")).toBe(false);
+      expect(isValidRichLinkTarget("javascript:alert(1)")).toBe(false);
+
+      expect(isValidRichImageDimension("320")).toBe(true);
+      expect(isValidRichImageDimension(" 0042 ")).toBe(true);
+      expect(isValidRichImageDimension(String(RICH_IMAGE_DIMENSION_MAX))).toBe(true);
+      expect(isValidRichImageDimension("")).toBe(false);
+      expect(isValidRichImageDimension("0")).toBe(false);
+      expect(isValidRichImageDimension("-4")).toBe(false);
+      expect(isValidRichImageDimension("12.5")).toBe(false);
+      expect(isValidRichImageDimension("1e3")).toBe(false);
+      expect(isValidRichImageDimension("100px")).toBe(false);
+      expect(isValidRichImageDimension("10001")).toBe(false);
+      expect(isValidRichImageDimension("abc")).toBe(false);
+    });
+
+    it("sets, replaces, and clears a link target at the caret", () => {
+      const el = region('<p>See <a href="https://example.com">the site</a> now</p>');
+      placeCaret(el.querySelector("a") as HTMLElement, 2);
+      expect(setRichLinkTarget(el, "_blank")).toBe(true);
+      expect(el.querySelector("a")?.getAttribute("target")).toBe("_blank");
+      // Unchanged value is a no-op.
+      expect(setRichLinkTarget(el, "_blank")).toBe(false);
+      expect(setRichLinkTarget(el, "_parent")).toBe(true);
+      expect(el.querySelector("a")?.getAttribute("target")).toBe("_parent");
+      // An empty value clears the attribute.
+      expect(setRichLinkTarget(el, "")).toBe(true);
+      expect(el.querySelector("a")?.hasAttribute("target")).toBe(false);
+      expect(setRichLinkTarget(el, "")).toBe(false);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses an unknown link target and leaves the markup untouched", () => {
+      const el = region('<p><a href="/x" target="_blank">link</a></p>');
+      placeCaret(el.querySelector("a") as HTMLElement, 1);
+      const before = el.innerHTML;
+      expect(setRichLinkTarget(el, "_bogus")).toBe(false);
+      expect(setRichLinkTarget(el, "javascript:alert(1)")).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("sets and clears a link title without disturbing the selection", () => {
+      const el = region('<p>Read <a href="/x">the guide</a> today</p>');
+      const anchor = el.querySelector("a") as HTMLElement;
+      placeCaret(anchor, 4);
+      expect(setRichLinkTitle(el, "  How to start  ")).toBe(true);
+      expect(anchor.getAttribute("title")).toBe("How to start");
+      // The caret stays inside the linked text for the next command.
+      const selection = document.getSelection();
+      expect(selection?.anchorNode).toBe(anchor.firstChild);
+      expect(selection?.anchorOffset).toBe(4);
+      expect(setRichLinkTitle(el, "How to start")).toBe(false);
+      expect(setRichLinkTitle(el, "")).toBe(true);
+      expect(anchor.hasAttribute("title")).toBe(false);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses link attribute edits when the selection addresses an image", () => {
+      const el = region('<p><img src="/logo.png" alt="Logo"> text</p>');
+      selectContents(el.querySelector("img") as Element);
+      const before = el.innerHTML;
+      expect(setRichLinkTarget(el, "_blank")).toBe(false);
+      expect(setRichLinkTitle(el, "Title")).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("sets, normalizes, and clears image alt and title", () => {
+      const el = region('<p><img src="/logo.png" alt="Logo"></p>');
+      const img = el.querySelector("img") as HTMLElement;
+      selectContents(img);
+      expect(setRichImageAlt(el, "Site logo")).toBe(true);
+      expect(img.getAttribute("alt")).toBe("Site logo");
+      expect(setRichImageAlt(el, "")).toBe(true);
+      expect(img.hasAttribute("alt")).toBe(false);
+      expect(setRichImageTitle(el, "The company logo")).toBe(true);
+      expect(img.getAttribute("title")).toBe("The company logo");
+      expect(setRichImageTitle(el, "The company logo")).toBe(false);
+      expect(setRichImageTitle(el, "")).toBe(true);
+      expect(img.hasAttribute("title")).toBe(false);
+      clearSelection();
+      el.remove();
+    });
+
+    it("sets, normalizes, and clears image width and height", () => {
+      const el = region('<p><img src="/logo.png"></p>');
+      const img = el.querySelector("img") as HTMLElement;
+      selectContents(img);
+      expect(setRichImageDimension(el, "width", "0320")).toBe(true);
+      expect(img.getAttribute("width")).toBe("320");
+      expect(setRichImageDimension(el, "height", "240")).toBe(true);
+      expect(img.getAttribute("height")).toBe("240");
+      expect(setRichImageDimension(el, "width", "320")).toBe(false);
+      expect(setRichImageDimension(el, "width", "")).toBe(true);
+      expect(img.hasAttribute("width")).toBe(false);
+      expect(setRichImageDimension(el, "height", " ")).toBe(true);
+      expect(img.hasAttribute("height")).toBe(false);
+      clearSelection();
+      el.remove();
+    });
+
+    it("rejects invalid image dimensions and leaves the DOM unchanged", () => {
+      const el = region('<p><img src="/logo.png" width="120"></p>');
+      const img = el.querySelector("img") as HTMLElement;
+      selectContents(img);
+      const before = el.innerHTML;
+      for (const bad of ["abc", "12.5", "-4", "0", "100px", "1e3", "10001"]) {
+        expect(setRichImageDimension(el, "width", bad)).toBe(false);
+        expect(setRichImageDimension(el, "height", bad)).toBe(false);
+      }
+      expect(el.innerHTML).toBe(before);
+      expect(img.getAttribute("width")).toBe("120");
+      expect(img.hasAttribute("height")).toBe(false);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses image attribute edits when the selection addresses a link", () => {
+      const el = region('<p><a href="/x">link</a></p>');
+      placeCaret(el.querySelector("a") as HTMLElement, 2);
+      const before = el.innerHTML;
+      expect(setRichImageAlt(el, "Alt")).toBe(false);
+      expect(setRichImageTitle(el, "Title")).toBe(false);
+      expect(setRichImageDimension(el, "width", "100")).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses every attribute edit in plain text, markup untouched", () => {
+      const el = region("<p>plain text</p>");
+      placeCaret(el.querySelector("p") as HTMLElement, 3);
+      const before = el.innerHTML;
+      expect(setRichLinkTarget(el, "_blank")).toBe(false);
+      expect(setRichLinkTitle(el, "Title")).toBe(false);
+      expect(setRichImageAlt(el, "Alt")).toBe(false);
+      expect(setRichImageTitle(el, "Title")).toBe(false);
+      expect(setRichImageDimension(el, "width", "100")).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("sanitizes the region when an attribute edit lands", () => {
+      const el = region(
+        '<p onclick="alert(1)"><a href="/x" onclick="alert(2)">link</a>' +
+          '<script>alert(3)</script></p>',
+      );
+      placeCaret(el.querySelector("a") as HTMLElement, 1);
+      expect(setRichLinkTitle(el, "Safe title")).toBe(true);
+      expect(el.querySelector("script")).toBeNull();
+      expect(el.querySelector("p")?.hasAttribute("onclick")).toBe(false);
+      expect(el.querySelector("a")?.hasAttribute("onclick")).toBe(false);
+      expect(el.querySelector("a")?.getAttribute("title")).toBe("Safe title");
+      clearSelection();
+      el.remove();
+    });
+
+    it("reports the link, image, or none inspector snapshot", () => {
+      const el = region(
+        '<p>See <a href="https://example.com" target="_blank" title="Docs">docs</a> ' +
+          '<img src="/logo.png" alt="Logo" title="Tip" width="320" height="240"></p>',
+      );
+      placeCaret(el.querySelector("a") as HTMLElement, 1);
+      expect(richAttributeState(el)).toEqual({
+        kind: "link",
+        link: { href: "https://example.com", target: "_blank", title: "Docs" },
+      });
+      expect(richInlineState(el).attributes).toBe("link");
+
+      selectContents(el.querySelector("img") as Element);
+      expect(richAttributeState(el)).toEqual({
+        kind: "image",
+        image: {
+          src: "/logo.png",
+          alt: "Logo",
+          title: "Tip",
+          width: "320",
+          height: "240",
+        },
+      });
+      expect(richInlineState(el).attributes).toBe("image");
+
+      placeCaret(el.querySelector("p") as HTMLElement, 0);
+      expect(richAttributeState(el)).toEqual({ kind: "none" });
+      expect(richInlineState(el).attributes).toBe("none");
+      clearSelection();
+      el.remove();
+    });
+
+    it("resolves a lone link or image with no selection, and refuses ambiguity", () => {
+      const single = region('<p><a href="/x">only link</a></p>');
+      clearSelection();
+      expect(richAttributeState(single).kind).toBe("link");
+      single.remove();
+
+      const image = region('<p><img src="/logo.png"></p>');
+      clearSelection();
+      expect(richAttributeState(image).kind).toBe("image");
+      image.remove();
+
+      const mixed = region(
+        '<p><a href="/x">link</a> <img src="/logo.png"></p>',
+      );
+      clearSelection();
+      expect(richAttributeState(mixed).kind).toBe("none");
+      mixed.remove();
+
+      const multi = region('<p><a href="/x">one</a> <a href="/y">two</a></p>');
+      selectContents(multi.querySelector("p") as Element);
+      expect(richAttributeState(multi).kind).toBe("none");
+      clearSelection();
+      multi.remove();
     });
   });
 });

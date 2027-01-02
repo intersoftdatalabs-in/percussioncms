@@ -1346,4 +1346,216 @@ test.describe("assembly host rich-text toolbar", () => {
       assertQuiet(blocked, consoleErrors);
     },
   );
+
+  test(
+    "link target and title attributes persist through Save (#9823)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      const { body } = await openToolbar(page);
+
+      // No link or image addressed yet: the inspector is disabled with its
+      // localized hint, and nothing opens on activation.
+      const attrButton = page.locator(
+        '[data-testid="assembly-rich-attr-inspector"]',
+      );
+      await expect(attrButton).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="assembly-rich-attr-hint"]'),
+      ).toContainText("Select a link or an image to edit its attributes.");
+
+      // Link the leading word so the selection addresses a link.
+      await selectLeadingWord(body);
+      await page
+        .locator('[data-testid="assembly-rich-link-url"]')
+        .fill("https://example.com");
+      await page.locator('[data-testid="assembly-rich-link"]').click();
+      await expect
+        .poll(async () =>
+          body.evaluate((el) => el.querySelector("a")?.getAttribute("href") ?? ""),
+        )
+        .toBe("https://example.com");
+      await expect(attrButton).toBeEnabled();
+      await expect(
+        page.locator('[data-testid="assembly-rich-attr-hint"]'),
+      ).toHaveCount(0);
+
+      await attrButton.click();
+      const dialog = page.locator('[data-testid="assembly-rich-attr-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="assembly-rich-attr-target"]')
+        .selectOption("_blank");
+      await page
+        .locator('[data-testid="assembly-rich-attr-title"]')
+        .fill("Open the example site");
+      // C5 Live Proof (#9823): capture the open attribute inspector. Committed
+      // copy: docs/ai-generated/proofs/issue-9823-richtext-attr-inspector.png
+      await page.screenshot({
+        path: "test-results/live-proof-9823-richtext-attr-inspector.png",
+        fullPage: true,
+      });
+      await page.locator('[data-testid="assembly-rich-attr-apply"]').click();
+      await expect(dialog).toHaveCount(0);
+      await expect
+        .poll(async () =>
+          body.evaluate((el) => {
+            const anchor = el.querySelector("a");
+            return anchor
+              ? `${anchor.getAttribute("href")}|${anchor.getAttribute("target")}|${anchor.getAttribute("title")}`
+              : "";
+          }),
+        )
+        .toBe("https://example.com|_blank|Open the example site");
+      expect(puts, "attribute edits without Save must not write").toEqual([]);
+
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(
+        /saved/i,
+        { timeout: 10_000 },
+      );
+      expect(
+        puts.some(
+          (bodyText) =>
+            bodyText.includes("_blank") &&
+            bodyText.includes("Open the example site"),
+        ),
+      ).toBeTruthy();
+
+      // Reload keeps the link target and title attributes.
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const reloadedBody = reloaded.locator(
+        '[data-testid="assembly-inline-field-description"]',
+      );
+      await expect
+        .poll(async () =>
+          reloadedBody.evaluate((el) => {
+            const anchor = el.querySelector("a");
+            return anchor
+              ? `${anchor.getAttribute("target")}|${anchor.getAttribute("title")}`
+              : "";
+          }),
+        )
+        .toBe("_blank|Open the example site");
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "image alt and size attributes round-trip and reject invalid dimensions (#9823)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page, request }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const renderLink = { current: MANAGED_IMAGE_REF };
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      await installRenderLinkRoute(page, renderLink);
+      const assetStubId = await fetchRealContentId(request);
+      expect(
+        assetStubId,
+        "no real content id to back the stubbed asset row",
+      ).not.toEqual("");
+      await stubOneAssetInAssets(page, assetStubId);
+      const { body } = await openToolbar(page);
+      await selectLeadingWord(body);
+
+      // Insert a managed image so the image attribute inspector arms.
+      await page.locator('[data-testid="assembly-rich-image-browse"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-browse-dialog"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      const dialog = await pickFirstAssetItem(page);
+      await dialog.locator('[data-testid="content-browser-confirm"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-browse-dialog"]'),
+      ).toHaveCount(0, { timeout: 15_000 });
+      await expect
+        .poll(async () => body.evaluate((el) => el.querySelector("img") ? 1 : 0))
+        .toBe(1);
+
+      // Address the image by selecting its node (a click would place the
+      // caret beside it, not on it).
+      await body.evaluate((el) => {
+        const img = el.querySelector("img");
+        const range = el.ownerDocument.createRange();
+        range.selectNode(img);
+        const selection = el.ownerDocument.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        el.ownerDocument.dispatchEvent(new Event("selectionchange"));
+      });
+      const attrButton = page.locator(
+        '[data-testid="assembly-rich-attr-inspector"]',
+      );
+      await expect(attrButton).toBeEnabled();
+      await attrButton.click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-attr-alt"]'),
+      ).toHaveValue("Managed alt");
+      await page
+        .locator('[data-testid="assembly-rich-attr-alt"]')
+        .fill("Updated alt");
+      await page
+        .locator('[data-testid="assembly-rich-attr-title"]')
+        .fill("Updated tooltip");
+
+      // An invalid dimension is rejected with the localized notice and leaves
+      // the region markup untouched.
+      await page
+        .locator('[data-testid="assembly-rich-attr-width"]')
+        .fill("12.5");
+      const beforeInvalid = await body.evaluate((el) => el.innerHTML);
+      await page.locator('[data-testid="assembly-rich-attr-apply"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-attr-error"]'),
+      ).toContainText("Width and height must be whole numbers.");
+      expect(await body.evaluate((el) => el.innerHTML)).toBe(beforeInvalid);
+      await expect(
+        page.locator('[data-testid="assembly-rich-attr-dialog"]'),
+      ).toBeVisible();
+
+      await page
+        .locator('[data-testid="assembly-rich-attr-width"]')
+        .fill("320");
+      await page
+        .locator('[data-testid="assembly-rich-attr-height"]')
+        .fill("240");
+      await page.locator('[data-testid="assembly-rich-attr-apply"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-attr-dialog"]'),
+      ).toHaveCount(0);
+      await expect
+        .poll(async () =>
+          body.evaluate((el) => {
+            const img = el.querySelector("img");
+            return img
+              ? `${img.getAttribute("alt")}|${img.getAttribute("title")}|${img.getAttribute("width")}|${img.getAttribute("height")}`
+              : "";
+          }),
+        )
+        .toBe("Updated alt|Updated tooltip|320|240");
+      expect(puts, "attribute edits without Save must not write").toEqual([]);
+
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(
+        /saved/i,
+        { timeout: 10_000 },
+      );
+      expect(
+        puts.some(
+          (bodyText) =>
+            bodyText.includes("Updated alt") &&
+            bodyText.includes("320") &&
+            bodyText.includes("240"),
+        ),
+      ).toBeTruthy();
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
 });

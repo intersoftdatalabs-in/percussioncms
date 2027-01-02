@@ -68,12 +68,20 @@ import {
   outdentRichBlock,
   removeRichLink,
   restoreRichSelection,
+  isValidRichImageDimension,
+  RICH_LINK_TARGETS,
+  richAttributeState,
   richInlineState,
   type RichBlockTag,
   type RichInlineState,
   type RichTextAlign,
   setRichBlockFormat,
   setRichTextAlign,
+  setRichImageAlt,
+  setRichImageDimension,
+  setRichImageTitle,
+  setRichLinkTarget,
+  setRichLinkTitle,
   toggleRichBlockquote,
   toggleRichCodeBlock,
   toggleRichInline,
@@ -138,6 +146,7 @@ export type ToolbarButtonId =
   | "link"
   | "linkBrowse"
   | "imageBrowse"
+  | "attributes"
   | "unlink"
   | "clear";
 
@@ -185,7 +194,33 @@ const BASE_BUTTON_ORDER: ToolbarButtonId[] = [
   "variable",
   "inlineTemplate",
   "link",
+  "attributes",
 ];
+
+/**
+ * Roving index of the Attributes button (#9823). It lives in the fixed base
+ * order (browse triggers and Unlink slot after it), so dialog close can
+ * return focus to it without re-deriving the rendered order.
+ */
+const ATTRIBUTES_BUTTON_INDEX = BASE_BUTTON_ORDER.indexOf("attributes");
+
+/** Dialog id of the attribute inspector panel (#9823). */
+const ATTRIBUTE_INSPECTOR_ID = "assembly-rich-attr-inspector-panel";
+
+/** Select value for a stored link target (#9823): _self means same window. */
+function targetSelectValue(stored: string): string {
+  const value = (stored ?? "").trim();
+  return value === "_self" ? "" : value;
+}
+
+/** True when a stored link target is outside the offered select options. */
+function isCustomLinkTarget(stored: string): boolean {
+  const value = (stored ?? "").trim();
+  return (
+    value !== "_self" &&
+    !RICH_LINK_TARGETS.includes(value as (typeof RICH_LINK_TARGETS)[number])
+  );
+}
 
 interface FormatDescriptor {
   label: string;
@@ -395,6 +430,14 @@ function describeFormatButton(
         testId: "assembly-rich-unlink",
         disabled: !state.linked,
       };
+    case "attributes":
+      // Enabled only when the selection/caret addresses a link or an image
+      // (#9823); disabled controls drop out of the roving travel order.
+      return {
+        label: message(ASSEMBLY_MSG.RICH_ATTR_INSPECTOR),
+        testId: "assembly-rich-attr-inspector",
+        disabled: state.attributes === "none",
+      };
     case "clear":
       return {
         label: message(ASSEMBLY_MSG.RICH_CLEAR),
@@ -419,6 +462,8 @@ interface ToolbarButtonProps {
   onBlockFormat: (tag: RichBlockTag) => void;
   canUndo: boolean;
   canRedo: boolean;
+  /** Attributes button popup state (#9823). */
+  inspectorOpen: boolean;
 }
 
 /** One toolbar control: a toggle button, or the inline link field + apply. */
@@ -439,6 +484,7 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
     onBlockFormat,
     canUndo,
     canRedo,
+    inspectorOpen,
   } = props;
   const shared = {
     ref: (el: HTMLElement | null) => registerRef(index, el),
@@ -510,6 +556,15 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
     descriptor.pressed === undefined ? {} : { "aria-pressed": descriptor.pressed };
   const disabledProps =
     descriptor.disabled === undefined ? {} : { disabled: descriptor.disabled };
+  // The Attributes button opens the inspector dialog (#9823); announce its
+  // popup state on top of the shared button props.
+  const inspectorProps =
+    id === "attributes"
+      ? {
+          "aria-expanded": inspectorOpen,
+          "aria-controls": ATTRIBUTE_INSPECTOR_ID,
+        }
+      : {};
   return (
     <button
       type="button"
@@ -518,6 +573,7 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
       aria-label={descriptor.label}
       {...pressedProps}
       {...disabledProps}
+      {...inspectorProps}
       {...shared}
       onClick={(event) => onRun(id, event.currentTarget)}
     >
@@ -642,6 +698,20 @@ export function RichTextToolbar({
   );
   const applyHistoryStepRef = useRef(applyHistoryStep);
   applyHistoryStepRef.current = applyHistoryStep;
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [attrTarget, setAttrTarget] = useState("");
+  const [attrTitle, setAttrTitle] = useState("");
+  const [attrAlt, setAttrAlt] = useState("");
+  const [attrWidth, setAttrWidth] = useState("");
+  const [attrHeight, setAttrHeight] = useState("");
+  const [attrError, setAttrError] = useState<string | null>(null);
+  /**
+   * Region selection captured when the inspector opens (#9823): typing in
+   * the dialog fields steals the document selection, so Apply replays the
+   * snapshot before resolving the link/image element.
+   */
+  const attrSelectionRef = useRef<Range | null>(null);
+  const inspectorRef = useRef<HTMLSpanElement | null>(null);
 
   // Direct typing in the contenteditable region does not re-render React, so
   // pressed states would stay stale until the next toolbar interaction.
@@ -738,6 +808,18 @@ export function RichTextToolbar({
     }
   }, [activeIndex, appliedCount, buttonOrder.length]);
 
+  // Opening the attribute inspector moves focus into its first field (dialog
+  // focus contract, mirroring the caption editor).
+  useEffect(() => {
+    if (!inspectorOpen) {
+      return;
+    }
+    const first = inspectorRef.current?.querySelector<HTMLElement>(
+      "input, select",
+    );
+    first?.focus();
+  }, [inspectorOpen]);
+
   const closeToTarget = useCallback(
     (region: HTMLElement): void => {
       refocusTarget(region);
@@ -827,6 +909,96 @@ export function RichTextToolbar({
       }
     },
     [applied],
+  );
+
+  // Focus return target for the attribute dialog: the Attributes button sits
+  // in the fixed base order, so its roving index never shifts (#9823).
+  const focusAttributesButton = useCallback((): void => {
+    buttonRefs.current[ATTRIBUTES_BUTTON_INDEX]?.focus();
+  }, []);
+
+  const openInspector = useCallback((region: HTMLElement): void => {
+    const current = richAttributeState(region);
+    if (current.kind === "none") {
+      return;
+    }
+    // Snapshot the region selection before the dialog field takes focus.
+    attrSelectionRef.current = captureRichSelection(region);
+    if (current.kind === "link") {
+      setAttrTarget(current.link.target);
+      setAttrTitle(current.link.title);
+      setAttrAlt("");
+      setAttrWidth("");
+      setAttrHeight("");
+    } else {
+      setAttrAlt(current.image.alt);
+      setAttrTitle(current.image.title);
+      setAttrWidth(current.image.width);
+      setAttrHeight(current.image.height);
+      setAttrTarget("");
+    }
+    setAttrError(null);
+    setInspectorOpen(true);
+  }, []);
+
+  const closeInspector = useCallback((): void => {
+    setAttrError(null);
+    setInspectorOpen(false);
+    focusAttributesButton();
+  }, [focusAttributesButton]);
+
+  const applyInspector = useCallback(
+    (region: HTMLElement): void => {
+      // Replay the captured region selection (the dialog fields stole it) so
+      // the commands resolve the opener link/image, and keep focus in the
+      // edited region (the preview canvas must not auto-commit before Save).
+      restoreRichSelection(region, attrSelectionRef.current);
+      const current = richAttributeState(region);
+      if (current.kind === "none") {
+        setInspectorOpen(false);
+        return;
+      }
+      if (current.kind === "link") {
+        let changed = setRichLinkTarget(region, attrTarget);
+        if (setRichLinkTitle(region, attrTitle)) {
+          changed = true;
+        }
+        if (changed) {
+          applied(region);
+        }
+        setAttrError(null);
+        setInspectorOpen(false);
+        return;
+      }
+      const widthText = attrWidth.trim();
+      const heightText = attrHeight.trim();
+      const widthInvalid =
+        widthText.length > 0 && !isValidRichImageDimension(widthText);
+      const heightInvalid =
+        heightText.length > 0 && !isValidRichImageDimension(heightText);
+      if (widthInvalid || heightInvalid) {
+        // Reject the dimensions with the localized notice and leave the DOM
+        // untouched so the author can correct the value.
+        setAttrError(message(ASSEMBLY_MSG.RICH_ATTR_DIMENSION_INVALID));
+        return;
+      }
+      let changed = setRichImageAlt(region, attrAlt);
+      if (setRichImageTitle(region, attrTitle)) {
+        changed = true;
+      }
+      if (setRichImageDimension(region, "width", widthText)) {
+        changed = true;
+      }
+      if (setRichImageDimension(region, "height", heightText)) {
+        changed = true;
+      }
+      if (changed) {
+        applied(region);
+      }
+      setAttrError(null);
+      setInspectorOpen(false);
+    },
+    [applied, attrAlt, attrHeight, attrTarget, attrTitle, attrWidth],
   );
 
   const runCommand = useCallback(
@@ -989,6 +1161,9 @@ export function RichTextToolbar({
             applied(region);
           }
           break;
+        case "attributes":
+          openInspector(region);
+          break;
         case "clear":
           clearRichFormatting(region);
           applied(region);
@@ -1003,6 +1178,7 @@ export function RichTextToolbar({
       onBrowseManagedImage,
       onBrowseManagedLink,
       openInsertPanel,
+      openInspector,
     ],
   );
 
@@ -1083,6 +1259,7 @@ export function RichTextToolbar({
   }
   const region = target;
   const state = richInlineState(region);
+  const attributeState = richAttributeState(region);
 
   return (
     <>
@@ -1117,8 +1294,187 @@ export function RichTextToolbar({
           onBlockFormat={(tag) => applyBlockFormat(region, tag)}
           canUndo={canUndoRichTextHistory(history)}
           canRedo={canRedoRichTextHistory(history)}
+          inspectorOpen={inspectorOpen}
         />
       ))}
+      {state.attributes === "none" ? (
+        <span
+          className={styles.richError}
+          data-testid="assembly-rich-attr-hint"
+        >
+          {message(ASSEMBLY_MSG.RICH_ATTR_DISABLED_HINT)}
+        </span>
+      ) : null}
+      {inspectorOpen ? (
+        <span
+          ref={inspectorRef}
+          role="dialog"
+          aria-label={message(ASSEMBLY_MSG.RICH_ATTR_INSPECTOR)}
+          id={ATTRIBUTE_INSPECTOR_ID}
+          className={styles.richLinkGroup}
+          data-testid="assembly-rich-attr-dialog"
+          // Escape anywhere in the dialog closes it and returns focus to the
+          // invoking Attributes button (dialog contract, caption parity).
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              closeInspector();
+            }
+          }}
+        >
+          {attributeState.kind === "link" ? (
+            <>
+              <select
+                className={styles.richBlockSelect}
+                data-testid="assembly-rich-attr-target"
+                aria-label={message(ASSEMBLY_MSG.RICH_ATTR_TARGET)}
+                value={targetSelectValue(attrTarget)}
+                onChange={(event) => {
+                  setAttrTarget(event.target.value);
+                  setAttrError(null);
+                }}
+              >
+                <option value="">
+                  {message(ASSEMBLY_MSG.RICH_ATTR_TARGET_SELF)}
+                </option>
+                <option value="_blank">
+                  {message(ASSEMBLY_MSG.RICH_ATTR_TARGET_BLANK)}
+                </option>
+                <option value="_parent">
+                  {message(ASSEMBLY_MSG.RICH_ATTR_TARGET_PARENT)}
+                </option>
+                <option value="_top">
+                  {message(ASSEMBLY_MSG.RICH_ATTR_TARGET_TOP)}
+                </option>
+                {isCustomLinkTarget(attrTarget) ? (
+                  <option value={attrTarget}>{attrTarget}</option>
+                ) : null}
+              </select>
+              <input
+                className={styles.richLinkInput}
+                type="text"
+                value={attrTitle}
+                aria-label={message(ASSEMBLY_MSG.RICH_ATTR_TITLE)}
+                data-testid="assembly-rich-attr-title"
+                onChange={(event) => {
+                  setAttrTitle(event.target.value);
+                  setAttrError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applyInspector(region);
+                  }
+                }}
+              />
+            </>
+          ) : null}
+          {attributeState.kind === "image" ? (
+            <>
+              <input
+                className={styles.richLinkInput}
+                type="text"
+                value={attrAlt}
+                aria-label={message(ASSEMBLY_MSG.RICH_ATTR_ALT)}
+                data-testid="assembly-rich-attr-alt"
+                onChange={(event) => setAttrAlt(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applyInspector(region);
+                  }
+                }}
+              />
+              <input
+                className={styles.richLinkInput}
+                type="text"
+                value={attrTitle}
+                aria-label={message(ASSEMBLY_MSG.RICH_ATTR_TITLE)}
+                data-testid="assembly-rich-attr-title"
+                onChange={(event) => setAttrTitle(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applyInspector(region);
+                  }
+                }}
+              />
+              <input
+                className={styles.richLinkInput}
+                type="text"
+                inputMode="numeric"
+                value={attrWidth}
+                aria-label={message(ASSEMBLY_MSG.RICH_ATTR_WIDTH)}
+                data-testid="assembly-rich-attr-width"
+                onChange={(event) => {
+                  setAttrWidth(event.target.value);
+                  setAttrError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applyInspector(region);
+                  }
+                }}
+              />
+              <input
+                className={styles.richLinkInput}
+                type="text"
+                inputMode="numeric"
+                value={attrHeight}
+                aria-label={message(ASSEMBLY_MSG.RICH_ATTR_HEIGHT)}
+                data-testid="assembly-rich-attr-height"
+                onChange={(event) => {
+                  setAttrHeight(event.target.value);
+                  setAttrError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applyInspector(region);
+                  }
+                }}
+              />
+            </>
+          ) : null}
+          {attributeState.kind === "none" ? (
+            <span
+              className={styles.richError}
+              data-testid="assembly-rich-attr-dialog-hint"
+            >
+              {message(ASSEMBLY_MSG.RICH_ATTR_DISABLED_HINT)}
+            </span>
+          ) : null}
+          {attrError ? (
+            <span
+              className={styles.richError}
+              role="alert"
+              data-testid="assembly-rich-attr-error"
+            >
+              {attrError}
+            </span>
+          ) : null}
+          {attributeState.kind !== "none" ? (
+            <button
+              type="button"
+              className={styles.richButton}
+              data-testid="assembly-rich-attr-apply"
+              onClick={() => applyInspector(region)}
+            >
+              {message(ASSEMBLY_MSG.RICH_ATTR_APPLY)}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={styles.richButton}
+            data-testid="assembly-rich-attr-close"
+            aria-label={message(ASSEMBLY_MSG.RICH_ATTR_CLOSE)}
+            onClick={closeInspector}
+          >
+            ✕
+          </button>
+        </span>
+      ) : null}
       {linkError ? (
         <span
           className={styles.richError}

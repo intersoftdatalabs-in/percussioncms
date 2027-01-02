@@ -98,6 +98,11 @@ export interface RichInlineState {
   inlineCode: boolean;
   /** Selection/region carries a {@code <pre>} code block (#9914). */
   codeBlock: boolean;
+  /**
+   * Element the link/image attribute inspector edits at the selection/caret
+   * (#9823); {@code "none"} keeps the Attributes button disabled with its
+   * localized hint.
+   */
 }
 
 const UNSAFE_ELEMENTS = new Set([
@@ -3145,6 +3150,296 @@ export function richInlineState(target: HTMLElement): RichInlineState {
       return true;
     }),
     codeBlock: has("pre"),
+    attributes: attributeKindOf(selectedAttributeElement(target)),
+  };
+}
+
+
+/**
+ * Inline link and image attribute inspector (#9823, parent #8960): the
+ * selection-scoped commands behind the Content Editor TipTap link/image
+ * attribute parity — link {@code target} and {@code title}, image
+ * {@code alt}, {@code title}, {@code width}, and {@code height}. Every
+ * command resolves a single link or image element from the current
+ * selection ({@link selectedAttributeElement}), writes attributes with DOM
+ * APIs ({@code setAttribute}/{@code removeAttribute} — values are escaped by
+ * construction, the region is never reparsed as HTML), finishes with
+ * {@link sanitizeRichDom} like its sibling commands, and replays the
+ * recorded selection endpoints around the mutation (mirroring
+ * {@link removeRichLink}) so the caret stays with its text and the next
+ * command targets the same element. An empty value clears the attribute; an
+ * unchanged value refuses ({@code false}) and leaves the markup untouched.
+ */
+
+/** Kind of element the attribute inspector edits at the selection (#9823). */
+export type RichAttributeKind = "link" | "image" | "none";
+
+/** Link attribute fields the inspector displays (#9823). */
+export interface RichLinkAttributeValues {
+  href: string;
+  target: string;
+  title: string;
+}
+
+/** Image attribute fields the inspector displays (#9823). */
+export interface RichImageAttributeValues {
+  src: string;
+  alt: string;
+  title: string;
+  width: string;
+  height: string;
+}
+
+/** Inspector snapshot: the selected link, the selected image, or none. */
+export type RichAttributeState =
+  | { kind: "link"; link: RichLinkAttributeValues }
+  | { kind: "image"; image: RichImageAttributeValues }
+  | { kind: "none" };
+
+/**
+ * Frame targets the link inspector offers (#9823). The empty value clears
+ * the attribute (the closed-window option mirrors the Content Editor's
+ * Same window / New window / Parent window / Top window select).
+ */
+export const RICH_LINK_TARGETS = ["", "_blank", "_parent", "_top"] as const;
+
+/** Largest image pixel dimension the inspector stores (#9823). */
+export const RICH_IMAGE_DIMENSION_MAX = 10000;
+
+/**
+ * True when {@code target} is a link target the inspector accepts: empty
+ * (clears the attribute) or one of the four standard frame keywords.
+ * {@code _self} is accepted because legacy markup carries it; it means the
+ * same window and the toolbar normalizes it to the empty select value.
+ */
+export function isValidRichLinkTarget(target: string): boolean {
+  const value = (target ?? "").trim();
+  return (
+    value.length === 0 ||
+    value === "_self" ||
+    RICH_LINK_TARGETS.includes(value as (typeof RICH_LINK_TARGETS)[number])
+  );
+}
+
+/**
+ * True when {@code value} is a whole pixel dimension the inspector stores:
+ * digits only, 1..{@link RICH_IMAGE_DIMENSION_MAX}. Rejects decimals,
+ * signs, exponents, units ({@code 100px}), zero, and blanks (a blank means
+ * "clear the attribute" and is handled before this check).
+ */
+export function isValidRichImageDimension(value: string): boolean {
+  const text = (value ?? "").trim();
+  if (!/^[0-9]+$/.test(text)) {
+    return false;
+  }
+  const parsed = Number.parseInt(text, 10);
+  return parsed >= 1 && parsed <= RICH_IMAGE_DIMENSION_MAX;
+}
+
+/** Kind for a resolved inspector element (null resolves to none). */
+function attributeKindOf(el: Element | null): RichAttributeKind {
+  if (el == null) {
+    return "none";
+  }
+  if (el.tagName === "A") {
+    return "link";
+  }
+  return el.tagName === "IMG" ? "image" : "none";
+}
+
+/**
+ * The link or image element the current selection addresses, or null when
+ * the selection addresses neither. Resolution order (realm-safe tag checks):
+ * (1) the nearest anchor or image ancestor of the selection start host
+ * inside the region — a caret or selection starting in link text edits that
+ * link; (2) for a non-collapsed selection outside that ancestor chain, the
+ * single image the range meets (an image is selected by covering it);
+ * (3) the single anchor the range meets. Ambiguous selections (several
+ * anchors/images, or a region carrying more than one candidate when there is
+ * no selection) resolve to null so the inspector stays disabled.
+ */
+function selectedAttributeElement(target: HTMLElement): Element | null {
+  const range = captureRichSelection(target);
+  if (range == null) {
+    const candidates = [
+      ...target.querySelectorAll("a"),
+      ...target.querySelectorAll("img"),
+    ];
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+  let el = hostElementOf(range.startContainer);
+  while (el != null && el !== target) {
+    if (el.tagName === "A" || el.tagName === "IMG") {
+      return el;
+    }
+    el = el.parentElement;
+  }
+  if (range.collapsed) {
+    return null;
+  }
+  const images = [...target.querySelectorAll("img")].filter((img) =>
+    rangeIntersectsNode(range, img),
+  );
+  if (images.length === 1) {
+    return images[0];
+  }
+  const anchors = [...target.querySelectorAll("a")].filter((anchor) =>
+    rangeIntersectsNode(range, anchor),
+  );
+  return anchors.length === 1 ? anchors[0] : null;
+}
+
+/**
+ * Store {@code value} on {@code el} as {@code name}, or remove the attribute
+ * when the trimmed value is blank. Returns false when the attribute already
+ * carries that state (no change).
+ */
+function writeRichAttribute(el: Element, name: string, value: string): boolean {
+  const current = el.getAttribute(name);
+  const next = (value ?? "").trim();
+  if (next.length === 0) {
+    if (current == null) {
+      return false;
+    }
+    el.removeAttribute(name);
+    return true;
+  }
+  if (current === next) {
+    return false;
+  }
+  el.setAttribute(name, next);
+  return true;
+}
+
+/**
+ * Run one attribute mutation against the selected element of {@code tag}
+ * (A for link commands, IMG for image commands), then sanitize the region
+ * and replay the recorded selection endpoints. Refuses ({@code false},
+ * markup untouched) when the selection addresses no element of that tag or
+ * {@code mutate} reports no change.
+ */
+function updateSelectedAttributes(
+  target: HTMLElement,
+  tag: "A" | "IMG",
+  mutate: (el: Element) => boolean,
+): boolean {
+  const el = selectedAttributeElement(target);
+  if (el == null || el.tagName !== tag) {
+    return false;
+  }
+  const points = recordSelectionPoints(captureRichSelection(target));
+  if (!mutate(el)) {
+    return false;
+  }
+  sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
+  return true;
+}
+
+/**
+ * Set or clear the {@code target} of the link the selection addresses
+ * (#9823). Accepts the four standard frame keywords and {@code _self}; the
+ * empty value removes the attribute. Any other value refuses ({@code false})
+ * with the markup untouched, an unchanged value is a no-op, and a selection
+ * that addresses no link refuses.
+ */
+export function setRichLinkTarget(target: HTMLElement, value: string): boolean {
+  const next = (value ?? "").trim();
+  if (!isValidRichLinkTarget(next)) {
+    return false;
+  }
+  return updateSelectedAttributes(target, "A", (anchor) =>
+    writeRichAttribute(anchor, "target", next),
+  );
+}
+
+/**
+ * Set or clear the {@code title} (hover text) of the link the selection
+ * addresses (#9823). The empty value removes the attribute.
+ */
+export function setRichLinkTitle(target: HTMLElement, value: string): boolean {
+  return updateSelectedAttributes(target, "A", (anchor) =>
+    writeRichAttribute(anchor, "title", value),
+  );
+}
+
+/**
+ * Set or clear the {@code alt} text of the image the selection addresses
+ * (#9823). The empty value removes the attribute.
+ */
+export function setRichImageAlt(target: HTMLElement, value: string): boolean {
+  return updateSelectedAttributes(target, "IMG", (img) =>
+    writeRichAttribute(img, "alt", value),
+  );
+}
+
+/**
+ * Set or clear the {@code title} (tooltip) of the image the selection
+ * addresses (#9823). The empty value removes the attribute.
+ */
+export function setRichImageTitle(target: HTMLElement, value: string): boolean {
+  return updateSelectedAttributes(target, "IMG", (img) =>
+    writeRichAttribute(img, "title", value),
+  );
+}
+
+/** Image dimension attribute the inspector edits (#9823). */
+export type RichImageDimension = "width" | "height";
+
+/**
+ * Set or clear one numeric dimension ({@code width} or {@code height}) of
+ * the image the selection addresses (#9823). A blank value removes the
+ * attribute; an invalid dimension (non-numeric, decimal, signed, zero, or
+ * above {@link RICH_IMAGE_DIMENSION_MAX}) refuses ({@code false}) and leaves
+ * the DOM unchanged so the toolbar can show its localized notice. Valid
+ * values store the canonical integer text (leading zeros stripped).
+ */
+export function setRichImageDimension(
+  target: HTMLElement,
+  dimension: RichImageDimension,
+  value: string,
+): boolean {
+  const next = (value ?? "").trim();
+  if (next.length > 0 && !isValidRichImageDimension(next)) {
+    return false;
+  }
+  const normalized = next.length === 0 ? "" : String(Number.parseInt(next, 10));
+  return updateSelectedAttributes(target, "IMG", (img) =>
+    writeRichAttribute(img, dimension, normalized),
+  );
+}
+
+/**
+ * Snapshot for the link/image attribute inspector (#9823): the link or image
+ * the selection addresses with its current attribute values, or
+ * {@code { kind: "none" }} when the selection is neither (the Attributes
+ * button stays disabled with a localized hint).
+ */
+export function richAttributeState(target: HTMLElement): RichAttributeState {
+  const el = selectedAttributeElement(target);
+  const kind = attributeKindOf(el);
+  if (el == null || kind === "none") {
+    return { kind: "none" };
+  }
+  if (kind === "link") {
+    return {
+      kind: "link",
+      link: {
+        href: el.getAttribute("href") ?? "",
+        target: el.getAttribute("target") ?? "",
+        title: el.getAttribute("title") ?? "",
+      },
+    };
+  }
+  return {
+    kind: "image",
+    image: {
+      src: el.getAttribute("src") ?? "",
+      alt: el.getAttribute("alt") ?? "",
+      title: el.getAttribute("title") ?? "",
+      width: el.getAttribute("width") ?? "",
+      height: el.getAttribute("height") ?? "",
+    },
   };
 }
 

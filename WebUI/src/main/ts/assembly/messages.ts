@@ -154,6 +154,30 @@ export const ASSEMBLY_MSG = {
   RICH_BLOCKQUOTE: "perc.ui.assembly@Blockquote",
   RICH_UNLINK: "perc.ui.assembly@Unlink",
   /**
+   * Inline link/image attribute inspector (#9823, parent #8960): the toolbar
+   * Attributes button + dialog, the link frame-target options, the image
+   * attribute labels, the disabled hint, and the numeric-dimension notice.
+   * The labels mirror the Content Editor's cataloged captions (Target,
+   * Title, Alternate text, Width, Height) and Apply/Close reuse the existing
+   * assembly catalog keys. Full 21-locale segments ship in CmsUi.tmx.
+   */
+  RICH_ATTR_INSPECTOR: "perc.ui.assembly@Attributes",
+  RICH_ATTR_TARGET: "perc.ui.assembly@Target",
+  RICH_ATTR_TITLE: "perc.ui.assembly@Title",
+  RICH_ATTR_ALT: "perc.ui.assembly@Alternate text",
+  RICH_ATTR_WIDTH: "perc.ui.assembly@Width",
+  RICH_ATTR_HEIGHT: "perc.ui.assembly@Height",
+  RICH_ATTR_TARGET_SELF: "perc.ui.assembly@Same window",
+  RICH_ATTR_TARGET_BLANK: "perc.ui.assembly@New window",
+  RICH_ATTR_TARGET_PARENT: "perc.ui.assembly@Parent window",
+  RICH_ATTR_TARGET_TOP: "perc.ui.assembly@Top window",
+  RICH_ATTR_DISABLED_HINT:
+    "perc.ui.assembly@Select a link or an image to edit its attributes.",
+  RICH_ATTR_DIMENSION_INVALID:
+    "perc.ui.assembly@Width and height must be whole numbers.",
+  RICH_ATTR_APPLY: "perc.ui.assembly@Apply",
+  RICH_ATTR_CLOSE: "perc.ui.assembly@Close",
+  /**
    * Extended formatting & table editing parity (#9845): the strikethrough,
    * subscript, and superscript toggles, the horizontal-rule insert, and the
    * table group (insert 3x3, then row/column add/delete and delete-table —
