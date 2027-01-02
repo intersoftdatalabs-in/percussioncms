@@ -868,6 +868,63 @@ class ScimAdminAdaptorTest {
   }
 
   @Test
+  void repeatedOverlapRotationsAllocateUniqueEditablePreviousNames() {
+    AtomicReference<Instant> clock = new AtomicReference<>(T0);
+    ScimAdminAdaptor timed = clockedAdaptor(clock);
+    ScimTokenResult okta =
+        timed.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
+    // A pre-existing token already owns the default previous-entry name (case-insensitive).
+    timed.createToken(request("okta (previous)", List.of(ScimScopes.GROUPS_READ), null));
+
+    ScimTokenResult first =
+        timed.rotateToken(okta.getTokenId(), new ScimTokenRotateRequest(60, null));
+    clock.set(T0.plus(Duration.ofMinutes(5)));
+    ScimTokenResult second =
+        timed.rotateToken(okta.getTokenId(), new ScimTokenRotateRequest(60, null));
+
+    List<ScimTokenSummary> previousEntries =
+        timed.getConfig().getTokens().stream()
+            .filter(t -> !okta.getTokenId().equals(t.getId()))
+            .toList();
+    assertEquals(3, previousEntries.size());
+    assertEquals(
+        3,
+        previousEntries.stream()
+            .map(t -> t.getName().toLowerCase(java.util.Locale.ROOT))
+            .distinct()
+            .count(),
+        "each previous-secret entry must have a unique name");
+    assertEquals(
+        "okta (previous)",
+        previousEntries.stream()
+            .filter(t -> t.getName().equalsIgnoreCase("okta (previous)"))
+            .findFirst()
+            .orElseThrow()
+            .getName());
+    for (ScimTokenSummary entry : previousEntries) {
+      assertTrue(
+          entry.getName().length() <= ScimAdminAdaptor.MAX_NAME_LENGTH,
+          "previous-entry name must stay within the name length bound: " + entry.getName());
+    }
+
+    // Metadata-only edits of every previous entry succeed (no duplicate-name collision).
+    for (ScimTokenSummary entry : previousEntries) {
+      ScimTokenSummary edited =
+          timed.updateToken(
+              entry.getId(),
+              new ScimTokenUpdateRequest(
+                  entry.getName(), List.of(ScimScopes.USERS_READ), null, true));
+      assertEquals(entry.getName(), edited.getName());
+      assertNull(edited.getExpiresAt());
+    }
+    assertNotNull(first.getToken());
+    assertNotNull(second.getToken());
+    assertNotNull(
+        store.authenticate(first.getToken(), T0.plus(Duration.ofMinutes(6))),
+        "first rotated secret still authenticates before its replacement is rotated again");
+  }
+
+  @Test
   void rotateTokenRejectsInvalidGraceExpiryAndUnknownTokensWithoutMutating() {
     ScimTokenResult issued =
         adaptor.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));

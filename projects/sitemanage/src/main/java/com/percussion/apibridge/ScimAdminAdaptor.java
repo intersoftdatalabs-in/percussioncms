@@ -41,8 +41,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -367,7 +369,7 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
             tokens.add(
                 new ScimConfigStore.Token(
                     newTokenId(current.tokens()),
-                    previousTokenName(existing.name()),
+                    previousTokenName(existing.name(), tokens),
                     existing.scopes(),
                     existing.hashHex(),
                     existing.createdAt(),
@@ -560,16 +562,32 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   }
 
   /**
-   * Name for the temporary old-secret entry kept during a rotation overlap grace (#9910).
-   * Truncates the original name so the suffixed name stays within the normal name length bound.
+   * Name for the temporary old-secret entry kept during a rotation overlap grace (#9910),
+   * unique (case-insensitive) among {@code existing} token names so repeated overlap rotations
+   * or a pre-existing token with the default suffix never create a duplicate name that would
+   * block metadata-only edits. The original name is truncated so every suffixed candidate stays
+   * within the normal name length bound.
    */
-  private static String previousTokenName(String originalName) {
-    String base = originalName == null ? "" : originalName;
-    int maxBase = MAX_NAME_LENGTH - PREVIOUS_TOKEN_SUFFIX.length();
-    if (base.length() > maxBase) {
-      base = base.substring(0, maxBase);
+  private static String previousTokenName(
+      String originalName, List<ScimConfigStore.Token> existing) {
+    Set<String> taken = new HashSet<>();
+    for (ScimConfigStore.Token token : existing) {
+      if (token.name() != null) {
+        taken.add(token.name().toLowerCase(Locale.ROOT));
+      }
     }
-    return base + PREVIOUS_TOKEN_SUFFIX;
+    String base = originalName == null ? "" : originalName;
+    for (int attempt = 1; attempt <= 999; attempt++) {
+      String suffix =
+          attempt == 1 ? PREVIOUS_TOKEN_SUFFIX : " (previous " + attempt + ")";
+      int maxBase = MAX_NAME_LENGTH - suffix.length();
+      String candidateBase = base.length() > maxBase ? base.substring(0, maxBase) : base;
+      String candidate = candidateBase + suffix;
+      if (!taken.contains(candidate.toLowerCase(Locale.ROOT))) {
+        return candidate;
+      }
+    }
+    throw new IllegalStateException("Unable to allocate a unique SCIM previous token name");
   }
 
   private static String newTokenId(List<ScimConfigStore.Token> existing) {
