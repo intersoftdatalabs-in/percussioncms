@@ -9411,7 +9411,10 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
 
     // Secret only: server-side filter, short deep-link param, count shown next to the toggle.
     const secretToggleText =
-      (await page.getByTestId("config-secret-only").textContent()) ?? "";
+      (await page
+        .getByTestId("config-secret-only")
+        .locator("xpath=ancestor::label")
+        .textContent()) ?? "";
     expect(secretToggleText).toContain(`(${facets.secretCount})`);
     await page.getByTestId("config-secret-only").check();
     await expect
