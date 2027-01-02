@@ -351,9 +351,11 @@ In the detail panel, set **New value** and choose **Save**:
   **Reset to default**, **Roll back last change** (and targeted rollback), and
   **Clear secret** actions. A dry-run import or bulk-reset preview returns a
   per-row `concurrencyToken`; when you confirm the apply, the preview's tokens are
-  echoed back in the request's `expectedTokens` map (the JSON import body and the
-  bulk-reset body; repeated `expectedTokens=<key>:<token>` query parameters for the
-  `.properties` import), and the single-key actions send the entry's token as the
+  echoed back in the request's `expectedTokens` map in the request **body** (the JSON
+  import body, the bulk-reset body, and the `.properties` import's JSON body at
+  `POST /services/configcatalog/import-properties` — never the URL, where ~60 keys would
+  exceed the server's request-header limit and keys containing `:` could not be carried),
+  and the single-key actions send the entry's token as the
   `expectedCurrentValue` query parameter. If any key changed since it was read or
   previewed, the server answers **HTTP 409 Conflict** listing the stale keys with
   their masked current values and writes nothing — no file, backup, or audit record
@@ -717,12 +719,18 @@ identical preview/apply pipeline below:
   (comments-only), exceed 1 MiB, contain raw NUL or a line-break/control character in a parsed
   key or value (after unescaping — catalog values never legitimately contain line breaks), repeat
   a key, or carry a malformed `\uXXXX` escape. Error messages never echo payload values.
-  Via the REST API, send the raw text with `Content-Type: text/plain` to
-  `POST /services/configcatalog/import?dryRun=true|false` (the `dryRun` flag is a query parameter
-  in this mode; it defaults to `true`; add repeatable `?selectedKeys=<key>` parameters for a
-  selective apply, #9703, and repeatable `?expectedTokens=<key>:<token>` parameters to reject a
-  stale preview with HTTP 409, #9905). The JSON import accepts the same expectations as an
-  optional `expectedTokens` map in the request body.
+  Via the REST API, the WebUI sends the text in a JSON body to
+  `POST /services/configcatalog/import-properties` with
+  `{ "propertiesText": "<key=value lines>", "dryRun": true, "selectedKeys": [...],
+  "expectedTokens": { "<key>": "<token>" } }` (`dryRun` defaults to `true`; omit
+  `selectedKeys` for a legacy all-or-nothing apply, #9703, and omit `expectedTokens` for the
+  legacy unconditional apply; a stale expectation is HTTP 409, #9905). Sending
+  expectations in the request body — never the URL — keeps a bulk apply of ~60 keys far
+  below the server's request-header limit and carries keys containing `:` (dynamic logger
+  keys) verbatim. The older raw-text form `POST /services/configcatalog/import?dryRun=true|false`
+  with `Content-Type: text/plain` (repeatable `?selectedKeys=<key>` for a selective apply)
+  remains available for unconditional applies; it no longer accepts `expectedTokens` query
+  parameters (any sent are ignored).
 
 ## Logging and datasource domains (#9122, logger levels writable #9836)
 
@@ -1803,14 +1811,25 @@ REST (secrets masked in every response):
   (missing `entries`, duplicate keys, unsupported `schemaVersion`) are HTTP 400. Read-only
   domain rows (#9122; #9236 Jetty files; #9237 outbound files; #9270 operational/config.xml; #9271 DTS/Tomcat 11 files) that restate the discovered value are `UNCHANGED`; a differing read-only
   value is `INVALID` and blocks the apply.
+- `POST /services/configcatalog/import-properties` with a JSON body
+  `{ "propertiesText": "<key=value lines>", "dryRun": true|false, "selectedKeys": [...],
+  "expectedTokens": { "<key>": "<token>" } }` (#9561) — **Admin only** (HTTP 403 before parsing
+  for non-Admins). One `key=value` line per entry inside `propertiesText`, as produced by
+  `export?format=properties` (#9558); `#`/`!` comment lines and blank lines are ignored and
+  `java.util.Properties` escapes are decoded. The response is the same typed diff result as the
+  JSON mode above (`dryRun` defaults to `true` and never modifies files; `dryRun=false` applies
+  valid changes atomically after backup, skipping masked secret sentinels). `selectedKeys`
+  restricts the apply to those keys (#9703); the optional `expectedTokens` map echoes preview
+  concurrency tokens in the request **body** so a stale apply is HTTP 409 with nothing written
+  (#9905) — tokens are never sent in the URL (bulk applies would exceed the request-header
+  limit, and keys containing `:` are carried verbatim as JSON map keys). Empty/comments-only,
+  oversized (> 1 MiB), duplicate-key, NUL- or line-break/control-bearing, and malformed-escape
+  payloads are HTTP 400 with nothing written.
 - `POST /services/configcatalog/import?dryRun=true|false` with a raw `.properties` body
-  (`Content-Type: text/plain`; #9561) — **Admin only** (HTTP 403 before parsing for non-Admins).
-  One `key=value` line per entry, as produced by `export?format=properties` (#9558); `#`/`!`
-  comment lines and blank lines are ignored and `java.util.Properties` escapes are decoded. The
-  response is the same typed diff result as the JSON mode above (`dryRun` defaults to `true` and
-  never modifies files; `dryRun=false` applies valid changes atomically after backup, skipping
-  masked secret sentinels). Empty/comments-only, oversized (> 1 MiB), duplicate-key, NUL- or
-  line-break/control-bearing, and malformed-escape payloads are HTTP 400 with nothing written.
+  (`Content-Type: text/plain`; #9561) — the legacy raw-text form of the endpoint above, kept for
+  unconditional applies (repeatable `?selectedKeys=<key>` for a selective apply). It no longer
+  accepts `expectedTokens` query parameters; use the JSON-body endpoint for OCC-protected
+  applies.
 
 Unknown keys return 404; callers without the role return 403 before any
 key lookup.

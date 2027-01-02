@@ -15,15 +15,7 @@
  * limitations under the License.
  */
 
-import {
-  extractRestErrorMessage,
-  get,
-  getBinary,
-  isApiError,
-  post,
-  postText,
-  put,
-} from "./client";
+import { extractRestErrorMessage, get, getBinary, isApiError, post, put } from "./client";
 import { PATHS } from "./paths";
 
 /** Wire DTO for one configuration catalog entry (#9029 Slice 1). Secret values are masked. */
@@ -1338,13 +1330,22 @@ function lineHasPropertiesSeparator(line: string): boolean {
 
 /**
  * Import a raw {@code .properties} configuration snapshot (#9561):
- * {@code POST /services/configcatalog/import?dryRun=<bool>} with a {@code text/plain} body. The
- * server parses the text (rejecting NUL/control injection, duplicate keys, malformed escapes,
- * and oversized payloads with 400 before any write) and runs the identical diff/apply pipeline
- * as the JSON import — masked secret sentinels are skipped server-side and unknown/read-only
- * keys surface as typed rows. Blank, NUL-bearing, and oversized texts are rejected locally with
- * the same messages the server produces, before any request is sent. {@code selectedKeys}
- * (#9703) restricts a {@code dryRun=false} apply to exactly those payload keys.
+ * {@code POST /services/configcatalog/import-properties} with a root-wrapped JSON body
+ * ({@code {ConfigurationCatalogPropertiesImportRequest: {propertiesText, dryRun, selectedKeys?,
+ * expectedTokens?}}}). The server parses the text (rejecting NUL/control injection, duplicate
+ * keys, malformed escapes, and oversized payloads with 400 before any write) and runs the
+ * identical diff/apply pipeline as the JSON import — masked secret sentinels are skipped
+ * server-side and unknown/read-only keys surface as typed rows. Blank, NUL-bearing, and oversized
+ * texts are rejected locally with the same messages the server produces, before any request is
+ * sent. {@code selectedKeys} (#9703) restricts a {@code dryRun=false} apply to exactly those
+ * payload keys.
+ *
+ * <p>Optimistic concurrency (#9905): {@code expectedTokens} rides in the JSON BODY, never the URL
+ * query string. In the URL, ~60 keys need roughly 8.2&nbsp;KB of {@code key:token} text and trip
+ * Jetty's 8192-byte header limit (HTTP 431 before the request reaches the resource), and a key
+ * containing {@code :} (a dynamic logger key) cannot survive the {@code key:token} split. The
+ * legacy raw {@code text/plain} endpoint ({@code POST /import?dryRun=}) still exists server-side
+ * for unconditional applies but no longer accepts expectations.
  */
 export async function importConfigurationCatalogProperties(
   text: string,
@@ -1365,30 +1366,24 @@ export async function importConfigurationCatalogProperties(
   if (text.includes("\0")) {
     throw new ConfigurationCatalogValidationError("Properties import payload must not contain NUL");
   }
+  const tokenEntries = Object.entries(expectedTokens ?? {}).filter(
+    (entry): entry is [string, string] => entry[1] != null && entry[1] !== "",
+  );
+  const hasTokens = tokenEntries.length > 0;
+  // Body JSON field (#9905 follow-up): tokens (and dryRun/selectedKeys) travel in the POST body
+  // so a bulk apply never builds a multi-KB request URL; absent selectedKeys keeps the legacy
+  // all-or-nothing apply, absent/empty tokens keep the legacy unconditional apply.
+  const request = {
+    propertiesText: text,
+    dryRun,
+    ...(selectedKeys !== undefined ? { selectedKeys } : {}),
+    ...(hasTokens ? { expectedTokens: Object.fromEntries(tokenEntries) } : {}),
+  };
   try {
-    // Selective apply (#9703): repeated ?selectedKeys= parameters; absent (undefined) keeps the
-    // legacy all-or-nothing apply, a provided list restricts the apply to those keys server-side.
-    const params = new URLSearchParams();
-    params.set("dryRun", dryRun ? "true" : "false");
-    if (selectedKeys !== undefined) {
-      for (const key of selectedKeys) {
-        params.append("selectedKeys", key);
-      }
-    }
-    // Optimistic concurrency (#9905): repeatable ?expectedTokens=<key>:<token> values echo the
-    // preview row tokens so a stale apply is 409 instead of silently overwriting a change.
-    if (expectedTokens != null) {
-      for (const [key, token] of Object.entries(expectedTokens)) {
-        if (token != null && token !== "") {
-          params.append("expectedTokens", `${key}:${token}`);
-        }
-      }
-    }
-    const wire = await postText<unknown>(
-      `${PATHS.CONFIG_CATALOG}/import?${params.toString()}`,
-      text,
-      { "Content-Type": "text/plain" },
-    );
+    // Root-wrapped body: CXF/Jackson UNWRAP_ROOT_VALUE binding expects the @XmlRootElement name.
+    const wire = await post<unknown>(`${PATHS.CONFIG_CATALOG}/import-properties`, {
+      ConfigurationCatalogPropertiesImportRequest: request,
+    });
     return asConfigurationCatalogImportResult(wire);
   } catch (err) {
     rethrowMapped(err);

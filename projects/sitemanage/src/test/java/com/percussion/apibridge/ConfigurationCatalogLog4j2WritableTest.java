@@ -427,4 +427,44 @@ class ConfigurationCatalogLog4j2WritableTest {
     assertTrue(
         audits.stream().anyMatch(a -> ConfigurationCatalogAdaptor.ACTION_IMPORT.equals(a.action())));
   }
+
+  @Test
+  void propertiesImportColonLoggerKeyStaleTokenIs409MatchingTokenApplies() throws Exception {
+    // #9905 follow-up: a dynamic logger key containing ':' (here logger name
+    // "com.example:extra") must round-trip through the properties import OCC check intact —
+    // the old ?expectedTokens=<key>:<token> query form split at the first ':' and silently
+    // skipped/misparsed this key. The body-JSON map keys the expectation by the exact key.
+    Files.writeString(
+        log4j2Path,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            + "<Configuration><Loggers>"
+            + "<Logger name=\"com.example:extra\" level=\"info\"/>"
+            + "</Loggers></Configuration>\n",
+        StandardCharsets.UTF_8);
+    ConfigurationCatalogAdaptor adaptor = adaptor(true);
+    String key = "log4j2.logger.com.example:extra.level";
+    // Properties escaping: the colon inside the key portion must be backslash-escaped.
+    String text = "log4j2.logger.com.example\\:extra.level=debug\n";
+
+    ConfigurationCatalogImportResult preview = adaptor.importProperties(text, Boolean.TRUE);
+    assertEquals(ConfigurationCatalogImportRow.STATUS_CHANGED, preview.getRows().get(0).getStatus());
+    String token = preview.getRows().get(0).getConcurrencyToken();
+    assertNotNull(token, "colon-key preview row must carry a concurrency token (#9905)");
+
+    WebApplicationException stale =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.importProperties(text, Boolean.FALSE, null, Map.of(key, "v1.stale-token")));
+    assertEquals(409, stale.getResponse().getStatus());
+    assertTrue(stale.getMessage().contains(key), stale.getMessage());
+    assertEquals("INFO", discoveredLevel(key), "stale apply must not write");
+    assertTrue(audits.isEmpty(), "stale apply must not audit");
+
+    ConfigurationCatalogImportResult applied =
+        adaptor.importProperties(text, Boolean.FALSE, null, Map.of(key, token));
+    assertTrue(applied.getApplied(), "matching colon-key token must apply");
+    assertEquals("DEBUG", discoveredLevel(key));
+    assertTrue(
+        audits.stream().anyMatch(a -> ConfigurationCatalogAdaptor.ACTION_IMPORT.equals(a.action())));
+  }
 }

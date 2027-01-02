@@ -1297,7 +1297,7 @@ describe("configcatalog api", () => {
     expect(detectConfigurationCatalogImportFormat("\uFEFFbindPort=8080\n")).toBe("properties");
   });
 
-  it("importConfigurationCatalogProperties POSTs raw text/plain with the dryRun query and parses the result (#9561)", async () => {
+  it("importConfigurationCatalogProperties POSTs the JSON-body envelope and parses the result (#9561, #9905 follow-up)", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse(
         {
@@ -1339,16 +1339,23 @@ describe("configcatalog api", () => {
     const text = "# sourceFile: server.properties\nbindPort=8080\nauth.mail.password=********\n";
     const result = await importConfigurationCatalogProperties(text, false);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toContain("/configcatalog/import?dryRun=false");
+    // JSON-body contract (#9905 follow-up): no query string at all on the URL.
+    expect(url).toContain("/configcatalog/import-properties");
+    expect(url).not.toContain("?");
     expect(init.method).toBe("POST");
-    expect(String(init.body)).toBe(text);
-    expect((init.headers as Headers).get("Content-Type")).toContain("text/plain");
+    expect(JSON.parse(String(init.body))).toEqual({
+      ConfigurationCatalogPropertiesImportRequest: {
+        propertiesText: text,
+        dryRun: false,
+      },
+    });
+    expect((init.headers as Headers).get("Content-Type")).toContain("application/json");
     expect(result.applied).toBe(true);
     expect(result.appliedCount).toBe(1);
     expect(result.rows.map((r) => r.key)).toEqual(["bindPort", "auth.mail.password"]);
   });
 
-  it("selective import sends selectedKeys (JSON body and .properties query) and parses selected flags (#9703)", async () => {
+  it("selective import sends selectedKeys in JSON bodies and parses selected flags (#9703)", async () => {
     const selectiveResult = {
       dryRun: false,
       applied: true,
@@ -1387,21 +1394,29 @@ describe("configcatalog api", () => {
     const propertiesUrl = String(
       (fetchMock.mock.calls[1] as unknown as [string, RequestInit])[0],
     );
-    expect(propertiesUrl).toContain("/configcatalog/import?");
-    expect(propertiesUrl).toContain("dryRun=false");
-    expect(propertiesUrl).toContain("selectedKeys=bindPort");
+    expect(propertiesUrl).toContain("/configcatalog/import-properties");
+    expect(propertiesUrl).not.toContain("selectedKeys");
+    const propertiesBody = JSON.parse(
+      String((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(propertiesBody.ConfigurationCatalogPropertiesImportRequest.selectedKeys).toEqual([
+      "bindPort",
+    ]);
+    expect(propertiesBody.ConfigurationCatalogPropertiesImportRequest.dryRun).toBe(false);
 
-    // Legacy calls keep the established shapes: no selectedKeys in JSON body or query.
+    // Legacy calls keep the established shapes: no selectedKeys field in either JSON body.
     await importConfigurationCatalog({ entries: [] }, true);
     const legacyBody = JSON.parse(
       String((fetchMock.mock.calls[2] as unknown as [string, RequestInit])[1].body),
     );
     expect(legacyBody.ConfigurationCatalogImportRequest.selectedKeys).toBeUndefined();
     await importConfigurationCatalogProperties("bindPort=8080\n", true);
-    const legacyUrl = String(
-      (fetchMock.mock.calls[3] as unknown as [string, RequestInit])[0],
+    const legacyPropertiesBody = JSON.parse(
+      String((fetchMock.mock.calls[3] as unknown as [string, RequestInit])[1].body),
     );
-    expect(legacyUrl).not.toContain("selectedKeys");
+    expect(
+      legacyPropertiesBody.ConfigurationCatalogPropertiesImportRequest.selectedKeys,
+    ).toBeUndefined();
   });
 
   it("importConfigurationCatalogProperties maps 400/403 and rejects blank/NUL/oversized locally (#9561)", async () => {
@@ -2221,20 +2236,59 @@ describe("configcatalog api", () => {
     ).rejects.toBeInstanceOf(ConfigurationCatalogConflictError);
   });
 
-  it("properties import sends repeated expectedTokens query params and maps 409 (#9905)", async () => {
+  it("properties import sends expectedTokens in the JSON body (never the URL) and maps 409 (#9905 follow-up)", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({ dryRun: false, applied: true, appliedCount: 1, rows: [] }, 200),
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await importConfigurationCatalogProperties("bindPort=8080\n", false, ["bindPort"], {
-      bindPort: "v1.abc",
-    });
+    // 60 keys + a colon-containing logger key: in the old query form this URL was ~8.2KB
+    // (Jetty 431) and the colon key misparsed at the first ':'. Both must ride the JSON body.
+    const manyTokens: Record<string, string> = {};
+    const manyLines: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      manyTokens[`bulk.key.${i}`] = `v1.token-${i}-0123456789abcdef0123456789abcdef`;
+      manyLines.push(`bulk.key.${i}=v${i}`);
+    }
+    manyTokens["log4j2.logger.com.example:extra.level"] = "v1.colon-token";
+    manyLines.push("log4j2.logger.com.example\\:extra.level=DEBUG");
+    await importConfigurationCatalogProperties(
+      manyLines.join("\n") + "\n",
+      false,
+      Object.keys(manyTokens),
+      manyTokens,
+    );
 
     const url = String(fetchMock.mock.calls[0][0]);
-    expect(url).toContain("dryRun=false");
-    expect(url).toContain("selectedKeys=bindPort");
-    expect(url).toContain("expectedTokens=bindPort%3Av1.abc");
+    expect(url).toContain("/configcatalog/import-properties");
+    expect(url).not.toContain("expectedTokens");
+    expect(url).not.toContain("?");
+    expect(url.length).toBeLessThan(200);
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    );
+    const wire = body.ConfigurationCatalogPropertiesImportRequest;
+    expect(wire.dryRun).toBe(false);
+    expect(wire.selectedKeys).toEqual(Object.keys(manyTokens));
+    expect(wire.expectedTokens).toEqual(manyTokens);
+    expect(wire.expectedTokens["log4j2.logger.com.example:extra.level"]).toBe("v1.colon-token");
+    expect(wire.propertiesText).toContain("bulk.key.59=v59");
+
+    // Legacy callers omit the field entirely; empty-string tokens are dropped, never sent.
+    await importConfigurationCatalogProperties("bindPort=8080\n", true);
+    const legacyBody = JSON.parse(
+      String((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(legacyBody.ConfigurationCatalogPropertiesImportRequest.expectedTokens).toBeUndefined();
+    await importConfigurationCatalogProperties("bindPort=8080\n", false, ["bindPort"], {
+      bindPort: "",
+    });
+    const emptyTokenBody = JSON.parse(
+      String((fetchMock.mock.calls[2] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(
+      emptyTokenBody.ConfigurationCatalogPropertiesImportRequest.expectedTokens,
+    ).toBeUndefined();
 
     vi.stubGlobal(
       "fetch",

@@ -41,7 +41,6 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -611,11 +610,14 @@ public class ConfigurationCatalogResource {
               + " restricts a dryRun=false apply to exactly those keys — unselected INVALID/"
               + " UNKNOWN_KEY rows do not block it and cross-key validation uses the combined"
               + " post-import state (current values plus selected rows only); absent keeps the"
-              + " legacy all-or-nothing apply. Optimistic concurrency (#9905): dry-run rows carry"
-              + " a per-key concurrencyToken; an apply may echo them as repeated"
-              + " ?expectedTokens=<key>:<token> query parameters to reject a stale preview with"
-              + " HTTP 409 (nothing written or audit-logged), while omitting them keeps the legacy"
-              + " unconditional apply. Duplicate keys, CR/LF/NUL in a"
+              + " legacy all-or-nothing apply. Optimistic concurrency (#9905) on this raw-text"
+              + " mode: expectations are no longer accepted as ?expectedTokens=<key>:<token>"
+              + " query parameters (removed — at bulk scale the query exceeds Jetty's 8192-byte"
+              + " header limit with HTTP 431, and colon-containing keys cannot survive the"
+              + " key:token split; legacy parameters are ignored and the apply is unconditional)."
+              + " OCC-protected applies use the JSON-body endpoint POST /configcatalog/"
+              + " import-properties, whose expectedTokens map rejects a stale preview with HTTP"
+              + " 409 (nothing written or audit-logged). Duplicate keys, CR/LF/NUL in a"
               + " parsed key or value, malformed escapes, and oversized payloads are 400 with"
               + " nothing written. Non-Admin callers get 403 before parsing.",
       responses = {
@@ -649,13 +651,6 @@ public class ConfigurationCatalogResource {
                       + " all-or-nothing apply; present applies only those keys")
           @QueryParam("selectedKeys")
           List<String> selectedKeys,
-      @Parameter(
-              description =
-                  "Optional optimistic-concurrency expectations (#9905): repeatable"
-                      + " ?expectedTokens=<key>:<token> values echoing a preview row's"
-                      + " concurrencyToken; absent keeps the legacy unconditional apply")
-          @QueryParam("expectedTokens")
-          List<String> expectedTokens,
       @Context UriInfo uriInfo,
       @Parameter(description = "Raw .properties payload (key=value lines)")
           String propertiesText) {
@@ -665,13 +660,13 @@ public class ConfigurationCatalogResource {
       // Only an explicit, valid false may enable writes; anything else malformed is 400 here,
       // before the adaptor (and any write) is reached.
       Boolean dryRunFlag = parseOptionalBoolean(dryRun, "dryRun");
+      // No expectedTokens on this legacy raw-text mode (#9905 follow-up): the query-string form
+      // was removed (Jetty 431 at bulk scale + colon-key misparsing). OCC-protected applies go
+      // through the JSON-body endpoint below; a legacy ?expectedTokens= parameter is ignored.
       return normalizeImportResult(
           requireAdaptor()
               .importProperties(
-                  propertiesText,
-                  dryRunFlag,
-                  flattenSelectedKeys(selectedKeys, uriInfo),
-                  parseExpectedTokensParam(expectedTokens, uriInfo)));
+                  propertiesText, dryRunFlag, flattenSelectedKeys(selectedKeys, uriInfo), null));
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {
@@ -718,46 +713,74 @@ public class ConfigurationCatalogResource {
   }
 
   /**
-   * Parse the repeatable {@code ?expectedTokens=<key>:<token>} values (#9905) into the per-key
-   * expectation map. Presence is decided by {@link UriInfo#getQueryParameters()} when available
-   * (CXF injects an empty list for an absent {@code @QueryParam} collection — treating that as an
-   * explicit empty map is harmless but mirrors the {@code selectedKeys} presence rule). Absent
-   * stays {@code null} (legacy unconditional apply); malformed values (blank, missing {@code :},
-   * blank key or token) are {@link IllegalArgumentException} (400 at the caller) so a typo can
-   * never silently void the conflict check. The token is split on the first {@code :}, so the
-   * opaque {@code v1.<hex>} token (which never contains {@code :}) is preserved verbatim.
+   * Redacted {@code .properties} import with the JSON-body contract (#9561, #9905 follow-up).
+   * Same {@code .properties} pipeline as the raw-text {@code POST /import} mode above, but {@code
+   * propertiesText}, {@code dryRun}, {@code selectedKeys}, and {@code expectedTokens} all ride in
+   * the JSON request body: optimistic-concurrency expectations in the URL query ({@code
+   * ?expectedTokens=<key>:<token>}) exceed Jetty's 8192-byte header limit at bulk scale (HTTP
+   * 431 before this resource is reached) and misparse keys containing {@code :}, so the token map
+   * is a JSON object keyed by the exact catalog key here. Admin only, fail-closed: the adaptor
+   * runs the Admin check before the properties text is parsed, exactly as on the raw-text path
+   * (this method only extracts DTO fields — transport, never payload parsing). A null body
+   * delegates a null text, which the adaptor rejects 400 after the RBAC check.
    */
-  private static Map<String, String> parseExpectedTokensParam(
-      List<String> expectedTokens, UriInfo uriInfo) {
-    boolean present =
-        uriInfo != null
-            ? uriInfo.getQueryParameters().containsKey("expectedTokens")
-            : expectedTokens != null;
-    if (!present) {
-      return null;
+  @POST
+  @Path("/import-properties")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary =
+          "Import a redacted configuration catalog .properties text via JSON body (dry-run, then apply)",
+      description =
+          "Admin only. Consumes a JSON body {propertiesText, dryRun, selectedKeys?,"
+              + " expectedTokens?} and feeds the raw .properties text through the identical typed"
+              + " diff/validation pipeline as the JSON import: per-key rows (key, sourceFile,"
+              + " currentValue, proposedValue, status, restartRequired, validationError,"
+              + " selected), masked-secret skipping, and (only with dryRun=false) backup, atomic"
+              + " apply, masked audit, and pending-restart recording. dryRun defaults to true;"
+              + " absent selectedKeys keeps the legacy all-or-nothing apply. Optimistic"
+              + " concurrency (#9905): the expectedTokens map (key -> preview concurrencyToken)"
+              + " rides in the request BODY — never the URL — so a bulk apply of ~60 keys stays"
+              + " far below Jetty's 8192-byte header limit and keys containing ':' (dynamic"
+              + " logger keys) are carried verbatim; a stale expectation is HTTP 409 (nothing"
+              + " written or audit-logged), while omitting the map keeps the legacy unconditional"
+              + " apply. Duplicate keys, CR/LF/NUL in a parsed key or value, malformed escapes,"
+              + " and oversized payloads are 400 with nothing written. Non-Admin callers get 403"
+              + " before parsing.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (diff rows, or applied result when dryRun=false)",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogImportResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid payload or invalid entries"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Stale expectedTokens on apply (#9905): a key changed since the preview; nothing"
+                    + " written or audit-logged. Re-preview and retry explicitly"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Import failed")
+      })
+  public ConfigurationCatalogImportResult importCatalogPropertiesJson(
+      ConfigurationCatalogPropertiesImportRequest request) {
+    try {
+      return normalizeImportResult(
+          requireAdaptor()
+              .importProperties(
+                  request == null ? null : request.getPropertiesText(),
+                  request == null ? null : request.getDryRun(),
+                  request == null ? null : request.getSelectedKeys(),
+                  request == null ? null : request.getExpectedTokens()));
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
     }
-    if (expectedTokens == null || expectedTokens.isEmpty()) {
-      return null;
-    }
-    Map<String, String> parsed = new LinkedHashMap<>();
-    for (String raw : expectedTokens) {
-      if (raw == null || raw.isBlank()) {
-        throw new IllegalArgumentException("expectedTokens must not contain blank entries");
-      }
-      int sep = raw.indexOf(':');
-      if (sep <= 0 || sep == raw.length() - 1) {
-        throw new IllegalArgumentException(
-            "expectedTokens entries must be key:token pairs");
-      }
-      String key = raw.substring(0, sep).trim();
-      String token = raw.substring(sep + 1).trim();
-      if (key.isEmpty() || token.isEmpty()) {
-        throw new IllegalArgumentException(
-            "expectedTokens entries must be key:token pairs");
-      }
-      parsed.put(key, token);
-    }
-    return parsed;
   }
 
   /** Null-result guard plus null-collection normalization shared by both import modes (#9561). */
