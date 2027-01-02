@@ -98,6 +98,7 @@ public class AuthMfaAdaptor implements IAuthMfaAdaptor {
    */
   private IPSSsoStateStore ssoStateStore;
 
+  /** Optional Spring setter injection for the shared SSO state store (#9909). */
   @Autowired(required = false)
   public void setSsoStateStore(IPSSsoStateStore ssoStateStore) {
     this.ssoStateStore = ssoStateStore;
@@ -111,6 +112,7 @@ public class AuthMfaAdaptor implements IAuthMfaAdaptor {
   /** Authentication security DAO for sign-out everywhere (#9909); lazily resolved like above. */
   private IPSAuthSecurityDao authSecurityDao;
 
+  /** Optional Spring setter injection for the auth security DAO (#9909). */
   @Autowired(required = false)
   public void setAuthSecurityDao(IPSAuthSecurityDao authSecurityDao) {
     this.authSecurityDao = authSecurityDao;
