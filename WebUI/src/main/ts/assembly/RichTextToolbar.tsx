@@ -37,6 +37,19 @@ import {
   RichVariableInsertPanel,
 } from "./RichTextPercussionPanels";
 import {
+  canRedoRichTextHistory,
+  canUndoRichTextHistory,
+  captureRichTextOffset,
+  createRichTextHistory,
+  pushRichTextCommandHistory,
+  pushRichTextTypingHistory,
+  redoRichTextHistory,
+  richTextHistoryShortcutAction,
+  restoreRichHtmlSnapshot,
+  undoRichTextHistory,
+  type RichTextHistory,
+} from "./richTextHistory";
+import {
   addRichTableColumn,
   addRichTableRow,
   applyRichLink,
@@ -92,6 +105,8 @@ export interface RichTextToolbarProps {
 type PanelKind = "html" | "variable" | "template";
 
 export type ToolbarButtonId =
+  | "undo"
+  | "redo"
   | "blockFormat"
   | "blockquote"
   | "bold"
@@ -127,16 +142,20 @@ export type ToolbarButtonId =
   | "clear";
 
 /**
- * Base order: the block-format group leads (mirroring the Content Editor
- * TipTap style selector), the extended inline toggles (strikethrough,
- * subscript, superscript) follow Underline, the horizontal rule and the
- * table group follow the lists, browse triggers slot in after the link
- * group when present, and Unlink sits before Clear (#9665, #9845). The
- * alignment group, inline/block code toggles, and indent/outdent actions
- * follow Superscript / the lists respectively (#9914, mirroring the TipTap
- * toolbar grouping); align and code reuse the cataloged editor labels.
+ * Base order: the history group leads (mirroring the Content Editor
+ * TipTap toolbar's undo/redo group, #9915), then the block-format group
+ * (mirroring the TipTap style selector), the extended inline toggles
+ * (strikethrough, subscript, superscript) follow Underline, the
+ * horizontal rule and the table group follow the lists, browse triggers
+ * slot in after the link group when present, and Unlink sits before
+ * Clear (#9665, #9845). The alignment group, inline/block code toggles,
+ * and indent/outdent actions follow Superscript / the lists respectively
+ * (#9914, mirroring the TipTap toolbar grouping); align and code reuse
+ * the cataloged editor labels.
  */
 const BASE_BUTTON_ORDER: ToolbarButtonId[] = [
+  "undo",
+  "redo",
   "blockFormat",
   "blockquote",
   "bold",
@@ -181,7 +200,25 @@ interface FormatDescriptor {
 function describeFormatButton(
   id: Exclude<ToolbarButtonId, "link" | "blockFormat">,
   state: RichInlineState,
+  history: { canUndo: boolean; canRedo: boolean },
 ): FormatDescriptor {
+  if (id === "undo") {
+    // Labels reuse the Content Editor TipTap undo/redo keys (#9915): the
+    // visible text is the accessible name (WCAG 2.5.3 label-in-name) and
+    // the perc.ui.editor segment already ships every locale.
+    return {
+      label: message(EDITOR_MSG.TIPTAP_UNDO),
+      testId: "assembly-rich-undo",
+      disabled: !history.canUndo,
+    };
+  }
+  if (id === "redo") {
+    return {
+      label: message(EDITOR_MSG.TIPTAP_REDO),
+      testId: "assembly-rich-redo",
+      disabled: !history.canRedo,
+    };
+  }
   if (id === "linkBrowse") {
     return {
       label: message(ASSEMBLY_MSG.RICH_LINK_BROWSE),
@@ -380,6 +417,8 @@ interface ToolbarButtonProps {
   onLinkUrlChange: (value: string) => void;
   onApplyLink: () => void;
   onBlockFormat: (tag: RichBlockTag) => void;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 /** One toolbar control: a toggle button, or the inline link field + apply. */
@@ -398,6 +437,8 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
     onLinkUrlChange,
     onApplyLink,
     onBlockFormat,
+    canUndo,
+    canRedo,
   } = props;
   const shared = {
     ref: (el: HTMLElement | null) => registerRef(index, el),
@@ -464,7 +505,7 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
       </span>
     );
   }
-  const descriptor = describeFormatButton(id, state);
+  const descriptor = describeFormatButton(id, state, { canUndo, canRedo });
   const pressedProps =
     descriptor.pressed === undefined ? {} : { "aria-pressed": descriptor.pressed };
   const disabledProps =
@@ -525,6 +566,82 @@ export function RichTextToolbar({
   const [panel, setPanel] = useState<PanelKind | null>(null);
   const panelSnapshotRef = useRef<Range | null>(null);
   const panelTriggerRef = useRef<HTMLElement | null>(null);
+  /**
+   * Bounded per-field HTML snapshot history (#9915). The host mounts this
+   * toolbar keyed by field name, and the stack also resets when the
+   * target element is replaced (save/reload repaint), so snapshots never
+   * leak across fields. The ref mirror lets region listeners and
+   * keyboard handlers read the latest stack without re-binding.
+   */
+  const [history, setHistory] = useState<RichTextHistory>(() =>
+    createRichTextHistory(target?.innerHTML ?? ""),
+  );
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const onAppliedRef = useRef(onApplied);
+  onAppliedRef.current = onApplied;
+  const lastTargetRef = useRef<HTMLElement | null>(target);
+  /**
+   * Set when a managed-link/image browse opens: the host applies the
+   * pick to the region outside this toolbar, so the next selection
+   * change syncs that external edit as one discrete history step.
+   * Cleared on consumption and on every recorded command.
+   */
+  const expectExternalEditRef = useRef(false);
+
+  const recordHistory = useCallback(
+    (next: RichTextHistory): void => {
+      if (next === historyRef.current) {
+        return;
+      }
+      historyRef.current = next;
+      setHistory(next);
+    },
+    [],
+  );
+
+  /** Record the region's current markup as one discrete command step. */
+  const recordCommandSnapshot = useCallback(
+    (region: HTMLElement): void => {
+      expectExternalEditRef.current = false;
+      recordHistory(pushRichTextCommandHistory(historyRef.current, region.innerHTML));
+    },
+    [recordHistory],
+  );
+
+  /**
+   * Walk the history stack one step and restore the snapshot into the
+   * live region (sanitized, caret offset preserved), then report the
+   * restored markup like a command so the host draft stays in sync and
+   * an undo-then-Save round-trips. Returns false when no step exists.
+   */
+  const applyHistoryStep = useCallback(
+    (direction: "undo" | "redo"): boolean => {
+      const region = targetRef.current;
+      if (region == null) {
+        return false;
+      }
+      const current = historyRef.current;
+      const next =
+        direction === "undo"
+          ? undoRichTextHistory(current)
+          : redoRichTextHistory(current);
+      if (next === current) {
+        return false;
+      }
+      const offset = captureRichTextOffset(region);
+      recordHistory(next);
+      restoreRichHtmlSnapshot(region, next.present, offset);
+      setAppliedCount((count) => count + 1);
+      onAppliedRef.current?.(region.innerHTML);
+      return true;
+    },
+    [recordHistory],
+  );
+  const applyHistoryStepRef = useRef(applyHistoryStep);
+  applyHistoryStepRef.current = applyHistoryStep;
 
   // Direct typing in the contenteditable region does not re-render React, so
   // pressed states would stay stale until the next toolbar interaction.
@@ -536,14 +653,70 @@ export function RichTextToolbar({
       return undefined;
     }
     const refresh = (): void => setAppliedCount((count) => count + 1);
+    // Direct typing/caret edits and pastes surface as input events:
+    // record them as coalesced typing steps so a burst undoes as one.
+    const syncTyping = (): void => {
+      recordHistory(pushRichTextTypingHistory(historyRef.current, target.innerHTML));
+    };
+    // A managed-link/image pick lands from the host picker outside this
+    // toolbar; when a browse was opened from here, the selection change
+    // that follows the insertion records it as one discrete step.
+    const syncSelection = (): void => {
+      refresh();
+      // Consume the armed external-edit flag only once the markup has
+      // actually changed: opening the picker itself fires selection
+      // changes (focus steal, selection restore on cancel) that must
+      // not disarm the sync before a confirmed pick lands. A canceled
+      // pick leaves the flag armed until the next recorded command or
+      // target replacement clears it.
+      if (
+        expectExternalEditRef.current &&
+        target.innerHTML !== historyRef.current.present
+      ) {
+        expectExternalEditRef.current = false;
+        recordHistory(
+          pushRichTextCommandHistory(historyRef.current, target.innerHTML),
+        );
+      }
+    };
+    // Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z / Ctrl/Cmd+Y while focused in the
+    // region (#9915): toolbar commands bypass native undo, so the stack
+    // owns these chords here. Always preventDefault a recognized chord
+    // in the region — even on an exhausted stack, where no step applies
+    // — so the browser's native undo can never run inside the editor,
+    // mix native history with the custom stack, or bypass the epoch
+    // reset on target replacement. The link-address input keeps native
+    // undo because it never routes through this listener.
+    const onRegionKeyDown = (event: KeyboardEvent): void => {
+      const action = richTextHistoryShortcutAction(event);
+      if (action != null) {
+        event.preventDefault();
+        applyHistoryStepRef.current(action);
+      }
+    };
     const doc = target.ownerDocument;
     target.addEventListener("input", refresh);
-    doc.addEventListener("selectionchange", refresh);
+    target.addEventListener("input", syncTyping);
+    target.addEventListener("keydown", onRegionKeyDown);
+    doc.addEventListener("selectionchange", syncSelection);
     return () => {
       target.removeEventListener("input", refresh);
-      doc.removeEventListener("selectionchange", refresh);
+      target.removeEventListener("input", syncTyping);
+      target.removeEventListener("keydown", onRegionKeyDown);
+      doc.removeEventListener("selectionchange", syncSelection);
     };
-  }, [target]);
+  }, [target, recordHistory]);
+
+  // A replaced target element (save/reload repaint, or a new region for
+  // the same field) starts a fresh history epoch at its current markup
+  // so undo can never resurrect a superseded baseline (#9915).
+  useEffect(() => {
+    if (target != null && target !== lastTargetRef.current) {
+      lastTargetRef.current = target;
+      expectExternalEditRef.current = false;
+      recordHistory(createRichTextHistory(target.innerHTML));
+    }
+  }, [target, recordHistory]);
 
   // Keep the single Tab stop on an enabled control: activating Unlink
   // disables it under the roving index, and a selection change can disarm
@@ -575,10 +748,14 @@ export function RichTextToolbar({
 
   const applied = useCallback(
     (region: HTMLElement): void => {
+      // Every toolbar command funnels through here: snapshot the
+      // post-command markup as one discrete (non-coalescing) step before
+      // reporting it (#9915). No-op commands record nothing.
+      recordCommandSnapshot(region);
       setAppliedCount((count) => count + 1);
       onApplied?.(region.innerHTML);
     },
-    [onApplied],
+    [onApplied, recordCommandSnapshot],
   );
 
   const openInsertPanel = useCallback(
@@ -611,6 +788,8 @@ export function RichTextToolbar({
     (region: HTMLElement): void => {
       setPanel(null);
       panelSnapshotRef.current = null;
+      // Panel inserts are discrete commands: one history step (#9915).
+      recordCommandSnapshot(region);
       setAppliedCount((count) => count + 1);
       onApplied?.(region.innerHTML);
       // Keep focus in the edited region (applyInsert restored the selection
@@ -620,7 +799,7 @@ export function RichTextToolbar({
       // to the trigger via closeInsertPanel.
       panelTriggerRef.current = null;
     },
-    [onApplied],
+    [onApplied, recordCommandSnapshot],
   );
 
   const applyLink = useCallback(
@@ -658,6 +837,12 @@ export function RichTextToolbar({
     ): void => {
       setLinkError(null);
       switch (id) {
+        case "undo":
+          applyHistoryStep("undo");
+          break;
+        case "redo":
+          applyHistoryStep("redo");
+          break;
         case "blockFormat":
           // The select drives this through onBlockFormat; a button-form
           // activation (synthetic) has no tag to apply.
@@ -789,10 +974,14 @@ export function RichTextToolbar({
           break;
         case "linkBrowse":
           // Snapshot the editor selection before the host picker steals
-          // focus so confirm/cancel can restore it exactly (#9571).
+          // focus so confirm/cancel can restore it exactly (#9571). The
+          // host applies the pick outside this toolbar: arm the
+          // external-edit sync so the insertion records one step (#9915).
+          expectExternalEditRef.current = true;
           onBrowseManagedLink?.(captureRichSelection(region));
           break;
         case "imageBrowse":
+          expectExternalEditRef.current = true;
           onBrowseManagedImage?.(captureRichSelection(region));
           break;
         case "unlink":
@@ -808,6 +997,7 @@ export function RichTextToolbar({
     },
     [
       applied,
+      applyHistoryStep,
       applyLink,
       linkUrl,
       onBrowseManagedImage,
@@ -855,6 +1045,15 @@ export function RichTextToolbar({
         }
         return 0;
       };
+      // Undo/redo chords work from the toolbar too (focus on a button or
+      // the block-format select), not only inside the region (#9915).
+      // The link-address input never routes here except on Escape, so
+      // its native text undo is untouched.
+      const historyAction = richTextHistoryShortcutAction(event);
+      if (historyAction != null && applyHistoryStep(historyAction)) {
+        event.preventDefault();
+        return;
+      }
       if (event.key === "ArrowRight") {
         event.preventDefault();
         moveFocus(step(index, 1));
@@ -872,7 +1071,7 @@ export function RichTextToolbar({
         closeToTarget(region);
       }
     },
-    [buttonOrder, closeToTarget],
+    [applyHistoryStep, buttonOrder, closeToTarget],
   );
 
   const focusButton = useCallback((index: number): void => {
@@ -916,6 +1115,8 @@ export function RichTextToolbar({
           }}
           onApplyLink={() => applyLink(region)}
           onBlockFormat={(tag) => applyBlockFormat(region, tag)}
+          canUndo={canUndoRichTextHistory(history)}
+          canRedo={canRedoRichTextHistory(history)}
         />
       ))}
       {linkError ? (
