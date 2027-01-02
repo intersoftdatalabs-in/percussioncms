@@ -319,4 +319,14 @@ export const PROFILE_MSG = {
     "perc.ui.profile.modern@You were signed out everywhere. Sign in again to continue.",
   SSO_SESSIONS_ERROR:
     "perc.ui.profile.modern@Could not sign out everywhere. Try again.",
+
+  // Self-service single-session SSO revocation (#9951)
+  SSO_SESSION_REVOKE: "perc.ui.profile.modern@Revoke",
+  SSO_SESSION_CONFIRM:
+    "perc.ui.profile.modern@Revoke this SSO session? Other sessions stay signed in.",
+  SSO_SESSION_REVOKE_CONFIRM: "perc.ui.profile.modern@Confirm revoke",
+  SSO_SESSION_REVOKED_SUCCESS:
+    "perc.ui.profile.modern@SSO session revoked.",
+  SSO_SESSION_ERROR:
+    "perc.ui.profile.modern@Could not revoke this SSO session. Try again.",
 } as const;

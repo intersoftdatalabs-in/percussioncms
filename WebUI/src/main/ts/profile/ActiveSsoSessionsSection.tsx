@@ -20,6 +20,7 @@ import {
   isStepUpRequiredError,
   listMySsoSessions,
   revokeAllMySsoSessions,
+  revokeMySsoSession,
   type MfaActionResult,
   type MfaStepUpResponse,
   type MySsoSessionListResponse,
@@ -36,11 +37,16 @@ export interface ActiveSsoSessionsSectionProps {
   /** Optional test doubles — defaults to live REST. */
   loadSessions?: () => Promise<MySsoSessionListResponse>;
   revokeAll?: () => Promise<MfaActionResult>;
+  revokeSession?: (registrationIdHashPrefix: string) => Promise<MfaActionResult>;
   verifyStepUp?: (
     code: string,
     recoveryCode?: boolean,
   ) => Promise<MfaStepUpResponse>;
 }
+
+type PendingStepUp =
+  | { kind: "all" }
+  | { kind: "session"; handle: string };
 
 type LoadState =
   | { status: "loading" }
@@ -74,20 +80,24 @@ function sessionKey(session: MySsoSessionSummary, index: number): string {
 }
 
 /**
- * Self-service active SSO sessions and "Sign out everywhere" (#9909, parent
- * #8977). Lists the signed-in user's own SSO sessions (metadata only — never
- * secrets, tokens, raw IdP subjects, or full registration hashes) and revokes
- * them all after inline confirmation, prompting inline for step-up MFA when
- * the server answers HTTP 428.
+ * Self-service active SSO sessions, single-session revoke, and "Sign out
+ * everywhere" (#9909 / #9951, parent #8977). Lists the signed-in user's own SSO
+ * sessions (metadata only — never secrets, tokens, raw IdP subjects, or full
+ * registration hashes), revokes one selected session after inline confirmation
+ * (sibling sessions stay signed in), and revokes them all after inline
+ * confirmation, prompting inline for step-up MFA when the server answers
+ * HTTP 428.
  */
 export function ActiveSsoSessionsSection({
   loadSessions = listMySsoSessions,
   revokeAll = revokeAllMySsoSessions,
+  revokeSession = revokeMySsoSession,
   verifyStepUp,
 }: ActiveSsoSessionsSectionProps = {}): React.ReactElement {
   const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
   const [confirming, setConfirming] = useState(false);
-  const [pendingStepUp, setPendingStepUp] = useState(false);
+  const [confirmingHandle, setConfirmingHandle] = useState<string | null>(null);
+  const [pendingStepUp, setPendingStepUp] = useState<PendingStepUp | null>(null);
   const [busy, setBusy] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -95,6 +105,7 @@ export function ActiveSsoSessionsSection({
   const load = useCallback(async () => {
     setLoadState({ status: "loading" });
     setConfirming(false);
+    setConfirmingHandle(null);
     setErrorMsg(null);
     try {
       const res = await loadSessions();
@@ -129,7 +140,7 @@ export function ActiveSsoSessionsSection({
       await revokeAll();
       setSuccessMsg(message(PROFILE_MSG.SSO_SESSIONS_REVOKED_SUCCESS));
       setConfirming(false);
-      setPendingStepUp(false);
+      setPendingStepUp(null);
       // The server bumped SESSION_VERSION, so this browser session ends on its
       // next request; clear the list locally instead of re-fetching (a fetch
       // would immediately redirect to the login page and hide the outcome).
@@ -142,7 +153,7 @@ export function ActiveSsoSessionsSection({
       }
       if (isStepUpRequiredError(err)) {
         setConfirming(false);
-        setPendingStepUp(true);
+        setPendingStepUp({ kind: "all" });
       } else {
         setErrorMsg(formatApiError(err, message(PROFILE_MSG.SSO_SESSIONS_ERROR)));
       }
@@ -151,9 +162,50 @@ export function ActiveSsoSessionsSection({
     }
   };
 
+  const executeRevokeSession = async (handle: string): Promise<void> => {
+    setBusy(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      await revokeSession(handle);
+      setSuccessMsg(message(PROFILE_MSG.SSO_SESSION_REVOKED_SUCCESS));
+      setConfirmingHandle(null);
+      setPendingStepUp(null);
+      // Only the selected session ends: drop just that row and keep the
+      // sibling sessions rendered.
+      setLoadState((prev) =>
+        prev.status === "ready"
+          ? {
+              ...prev,
+              sessions: prev.sessions.filter(
+                (session) => session.registrationIdHashPrefix !== handle,
+              ),
+            }
+          : prev,
+      );
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isStepUpRequiredError(err)) {
+        setConfirmingHandle(null);
+        setPendingStepUp({ kind: "session", handle });
+      } else {
+        setErrorMsg(formatApiError(err, message(PROFILE_MSG.SSO_SESSION_ERROR)));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onStepUpVerified = async (): Promise<void> => {
-    setPendingStepUp(false);
-    await executeRevokeAll();
+    const pending = pendingStepUp;
+    setPendingStepUp(null);
+    if (pending?.kind === "session") {
+      await executeRevokeSession(pending.handle);
+    } else {
+      await executeRevokeAll();
+    }
   };
 
   return (
@@ -213,16 +265,70 @@ export function ActiveSsoSessionsSection({
               <ul data-testid="perc-profile-sso-sessions-list">
                 {loadState.sessions.map((session, index) => {
                   const issuedAt = formatIssuedAt(session.createdAtEpochMs);
+                  const handle = session.registrationIdHashPrefix;
+                  const isConfirming = !!handle && confirmingHandle === handle;
                   return (
                     <li
                       key={sessionKey(session, index)}
                       data-testid="perc-profile-sso-session-item"
                     >
-                      {session.providerId}
-                      {session.protocol ? ` (${session.protocol})` : ""}
-                      {issuedAt
-                        ? ` — ${message(PROFILE_MSG.SSO_SESSIONS_ISSUED_AT).replace("{0}", issuedAt)}`
-                        : ""}
+                      <span>
+                        {session.providerId}
+                        {session.protocol ? ` (${session.protocol})` : ""}
+                        {issuedAt
+                          ? ` — ${message(PROFILE_MSG.SSO_SESSIONS_ISSUED_AT).replace("{0}", issuedAt)}`
+                          : ""}
+                      </span>
+                      {handle ? (
+                        isConfirming ? (
+                          <span className={styles.actions}>
+                            <span
+                              className={styles.hint}
+                              data-testid={`perc-profile-sso-session-confirm-text-${index}`}
+                              {...i18nKeyAttr(PROFILE_MSG.SSO_SESSION_CONFIRM)}
+                            >
+                              {message(PROFILE_MSG.SSO_SESSION_CONFIRM)}
+                            </span>
+                            <button
+                              type="button"
+                              className={styles.dangerButton}
+                              disabled={busy}
+                              aria-busy={busy}
+                              onClick={() => void executeRevokeSession(handle)}
+                              data-testid={`perc-profile-sso-session-revoke-confirm-${index}`}
+                              {...i18nKeyAttr(PROFILE_MSG.SSO_SESSION_REVOKE_CONFIRM)}
+                            >
+                              {message(PROFILE_MSG.SSO_SESSION_REVOKE_CONFIRM)}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.secondaryButton}
+                              disabled={busy}
+                              onClick={() => setConfirmingHandle(null)}
+                              data-testid={`perc-profile-sso-session-revoke-cancel-${index}`}
+                              {...i18nKeyAttr(PROFILE_MSG.PASSKEYS_CANCEL)}
+                            >
+                              {message(PROFILE_MSG.PASSKEYS_CANCEL)}
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className={styles.secondaryButton}
+                            disabled={busy}
+                            onClick={() => {
+                              setErrorMsg(null);
+                              setSuccessMsg(null);
+                              setConfirming(false);
+                              setConfirmingHandle(handle);
+                            }}
+                            data-testid={`perc-profile-sso-session-revoke-${index}`}
+                            {...i18nKeyAttr(PROFILE_MSG.SSO_SESSION_REVOKE)}
+                          >
+                            {message(PROFILE_MSG.SSO_SESSION_REVOKE)}
+                          </button>
+                        )
+                      ) : null}
                     </li>
                   );
                 })}
@@ -284,7 +390,7 @@ export function ActiveSsoSessionsSection({
                 passkeyAvailable={loadState.passkeyAvailable}
                 verifyStepUp={verifyStepUp}
                 onVerified={onStepUpVerified}
-                onCancel={() => setPendingStepUp(false)}
+                onCancel={() => setPendingStepUp(null)}
               />
             ) : null}
           </>

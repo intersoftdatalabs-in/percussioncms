@@ -115,6 +115,8 @@ class AuthMfaAdaptorSsoSessionsTest {
 
     assertThrows(SecurityException.class, anonymous::listMySsoSessions);
     assertThrows(SecurityException.class, anonymous::revokeAllMySsoSessions);
+    assertThrows(
+        SecurityException.class, () -> anonymous.revokeMySsoSession("abcdef012345"));
     verifyNoInteractions(dao, mfa);
   }
 
@@ -285,6 +287,147 @@ class AuthMfaAdaptorSsoSessionsTest {
         audit.findAll().stream().filter(r -> "SSO-2012".equals(r.code().qualifiedCode())).toList();
     assertEquals(1, records.size());
     assertTrue(records.get(0).attributes().get("detail").contains("registrationsRemoved=0"));
+  }
+
+  @Test
+  void revokeSingleRequiresStepUpWhenEnrolledBeforeAnyMutation() throws Exception {
+    long now = System.currentTimeMillis();
+    store.recordSessionRegistration(
+        "reg-alice",
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        "corp",
+        "sub-alice",
+        "sid-1",
+        "alice",
+        now,
+        now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS);
+    String handle = IPSSsoStateStore.sha256Hex("reg-alice").substring(0, 12);
+    when(users.getCurrentUser()).thenReturn(currentUser("alice"));
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfa)
+        .requireStepUpIfEnrolled("alice", session);
+
+    assertThrows(PSStepUpRequiredException.class, () -> adaptor().revokeMySsoSession(handle));
+
+    assertEquals(
+        1, store.findSessionRegistrationsByUser("alice", System.currentTimeMillis()).size());
+    verify(dao, never()).incrementSessionVersion(anyString());
+  }
+
+  @Test
+  void revokeSingleRejectsInvalidUnknownAndForeignHandles() throws Exception {
+    long now = System.currentTimeMillis();
+    long expiry = now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    store.recordSessionRegistration(
+        "reg-alice", IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-alice", "sid-1", "alice",
+        now, expiry);
+    store.recordSessionRegistration(
+        "reg-bob", IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-bob", "sid-9", "bob", now,
+        expiry);
+    when(users.getCurrentUser()).thenReturn(currentUser("alice"));
+
+    // Malformed handle is rejected as a bad request before touching the store.
+    IllegalArgumentException invalid =
+        assertThrows(IllegalArgumentException.class, () -> adaptor().revokeMySsoSession("not-hex!"));
+    assertTrue(invalid.getMessage().contains("Valid session handle"));
+
+    // Unknown handle and another user's handle are indistinguishable (both IllegalArgumentException
+    // -> HTTP 404 at the resource) and remove nothing.
+    String bobHandle = IPSSsoStateStore.sha256Hex("reg-bob").substring(0, 12);
+    IllegalArgumentException foreign =
+        assertThrows(IllegalArgumentException.class, () -> adaptor().revokeMySsoSession(bobHandle));
+    assertTrue(foreign.getMessage().contains("not found"));
+    assertEquals(1, store.findSessionRegistrationsByUser("bob", System.currentTimeMillis()).size());
+    assertEquals(1, store.findSessionRegistrationsByUser("alice", System.currentTimeMillis()).size());
+    verify(dao, never()).incrementSessionVersion(anyString());
+  }
+
+  @Test
+  void revokeSingleFailsWithConflictWhenStoreUnavailable() throws Exception {
+    when(users.getCurrentUser()).thenReturn(currentUser("alice"));
+    String handle = IPSSsoStateStore.sha256Hex("reg-alice").substring(0, 12);
+
+    assertThrows(IllegalStateException.class, () -> adaptorWithoutStore().revokeMySsoSession(handle));
+    verifyNoInteractions(dao);
+  }
+
+  @Test
+  void revokeSingleRemovesOnlySelectedSessionLeavesSiblingAndAudits() throws Exception {
+    long now = System.currentTimeMillis();
+    long expiry = now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    store.recordSessionRegistration(
+        "reg-alice-oidc", IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-alice", "sid-1",
+        "Alice", now, expiry);
+    store.recordSessionRegistration(
+        "reg-alice-saml", IPSSsoStateStore.SessionProtocol.SAML, "corp", "alice@idp", "sess-9",
+        "alice", now + 1_000L, expiry);
+    store.recordSessionRegistration(
+        "reg-bob", IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-bob", "sid-9", "bob", now,
+        expiry);
+    when(users.getCurrentUser()).thenReturn(currentUser("alice"));
+
+    ConcurrentMemoryAuditLogRepository audit = captureAudit();
+    audit.clear();
+    MfaActionResult result =
+        adaptor().revokeMySsoSession(IPSSsoStateStore.sha256Hex("reg-alice-oidc").substring(0, 12));
+
+    assertTrue(result.isSuccess());
+    assertEquals("SSO session revoked.", result.getMessage());
+    verify(mfa).requireStepUpIfEnrolled("alice", session);
+    // Only the selected row is gone; the sibling row for alice and bob's row survive, and the
+    // single-session path never bumps SESSION_VERSION or cancels sibling login transactions.
+    var remaining = store.findSessionRegistrationsByUser("alice", System.currentTimeMillis());
+    assertEquals(1, remaining.size());
+    assertEquals("SAML", remaining.get(0).protocol().name());
+    assertEquals(1, store.findSessionRegistrationsByUser("bob", System.currentTimeMillis()).size());
+    verify(dao, never()).incrementSessionVersion(anyString());
+    verify(dao, never()).cancelPendingLoginTxForUser(anyString());
+    assertFalse(
+        store.isAccountSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, "alice", now, System.currentTimeMillis()));
+
+    // Structured SSO audit: self-service actor == target, counts only, singleSession marker.
+    List<AuditRecord> records =
+        audit.findAll().stream().filter(r -> "SSO-2012".equals(r.code().qualifiedCode())).toList();
+    assertEquals(1, records.size());
+    AuditRecord record = records.get(0);
+    assertEquals("alice", record.actor().orElseThrow());
+    assertEquals("alice", record.target().orElseThrow());
+    String detail = record.attributes().get("detail");
+    assertTrue(detail.contains("selfService=true"));
+    assertTrue(detail.contains("singleSession=true"));
+    assertTrue(detail.contains("registrationsRemoved=1"));
+    assertFalse(detail.contains("sub-alice"));
+    assertFalse(detail.contains("sid-1"));
+  }
+
+  @Test
+  void revokeSingleMapsAmbiguousHandleToConflict() throws Exception {
+    long now = System.currentTimeMillis();
+    long expiry = now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String firstId = "reg-amb-a";
+    char shared = IPSSsoStateStore.sha256Hex(firstId).charAt(0);
+    String secondId = null;
+    for (int i = 0; i < 10_000 && secondId == null; i++) {
+      String candidate = "reg-amb-b-" + i;
+      if (IPSSsoStateStore.sha256Hex(candidate).charAt(0) == shared) {
+        secondId = candidate;
+      }
+    }
+    store.recordSessionRegistration(
+        firstId, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-1", "alice", now,
+        expiry);
+    store.recordSessionRegistration(
+        secondId, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-2", "alice",
+        now + 1L, expiry);
+    when(users.getCurrentUser()).thenReturn(currentUser("alice"));
+
+    IllegalStateException failure =
+        assertThrows(
+            IllegalStateException.class,
+            () -> adaptor().revokeMySsoSession(String.valueOf(shared)));
+    assertTrue(failure.getMessage().contains("multiple sessions"));
+    assertEquals(2, store.findSessionRegistrationsByUser("alice", now + 2_000L).size());
   }
 
   @Test

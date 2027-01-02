@@ -28,6 +28,7 @@ import {
   regenerateMyRecoveryCodes,
   revokeAllMySsoSessions,
   revokeAllMyTrustedDevices,
+  revokeMySsoSession,
   revokeMyTrustedDevice,
   renameMyPasskey,
   startMyPasskeyRegistration,
@@ -390,5 +391,21 @@ describe("authMfaApi", () => {
       "/auth/mfa/sessions/revoke-all",
     );
     expect(revoked.success).toBe(true);
+  });
+
+  it("revokes one SSO session via DELETE with the opaque handle (#9951)", async () => {
+    vi.mocked(del).mockResolvedValueOnce({
+      MfaActionResult: { success: true, message: "SSO session revoked." },
+    });
+    const revoked = await revokeMySsoSession(" abcdef012345 ");
+    expect(vi.mocked(del).mock.calls[0][0]).toContain(
+      "/auth/mfa/sessions/abcdef012345",
+    );
+    expect(revoked.success).toBe(true);
+    expect(revoked.message).toContain("revoked");
+
+    await expect(revokeMySsoSession("  ")).rejects.toThrow(
+      "Session handle is required",
+    );
   });
 });

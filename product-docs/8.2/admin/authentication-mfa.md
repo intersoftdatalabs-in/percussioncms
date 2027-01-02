@@ -212,7 +212,7 @@ Organizations can let users skip the two-step challenge on a device they trust, 
 
 When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, regenerating recovery codes, revoking trusted devices, signing out everywhere, or unlinking a linked SSO account) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
 
-The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), enabling or disabling SCIM provisioning, creating, editing, rotating, or revoking a SCIM bearer token, or clearing (reactivating) a SCIM-deactivated user (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`, `PUT /services/scim/admin/tokens/{tokenId}`, `POST /services/scim/admin/tokens/{tokenId}/rotate`, `DELETE /services/scim/admin/deactivated-users/{userName}`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked. Provider-scoped SSO session revocation (`POST /services/sso/idp-configs/{id}/sessions/revoke-all`) is gated the same way.
+The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), enabling or disabling SCIM provisioning, creating, editing, rotating, or revoking a SCIM bearer token, or clearing (reactivating) a SCIM-deactivated user (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`, `PUT /services/scim/admin/tokens/{tokenId}`, `POST /services/scim/admin/tokens/{tokenId}/rotate`, `DELETE /services/scim/admin/deactivated-users/{userName}`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked. Provider-scoped SSO session revocation (`POST /services/sso/idp-configs/{id}/sessions/revoke-all`) is gated the same way. Single-session admin revocation (`DELETE /services/auth/admin/users/{userName}/sessions/{sessionHandle}`) follows the same enrolled-factor step-up gate (HTTP `428` when the step-up window has lapsed; administrators without an enrolled factor are not blocked).
 
 ## Profile MFA REST API (`/services/auth/mfa/*`)
 
@@ -245,7 +245,7 @@ Authentication and MFA security events record structured entries under `Authenti
 
 SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
 
-- **SSO (`SSO-2001`–`SSO-2012`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail. Administrator-forced SSO sign-outs are recorded as **sessions revoked** (`SSO-2012`, counts only — never subjects or session identifiers). Self-service **sign out everywhere** is recorded under the same `SSO-2012` code with the signed-in user as both `actor` and `target` and `selfService=true` in the detail (counts only). Provider-scoped emergency kill switches are recorded as **provider sessions revoked** (`SSO-2014`), with the provider id as `target` and counts only in the detail (`registrationsRemoved`, `affectedUsers`, `localSessionsTerminated`, `pendingLoginTxCancelled`) — never user names, subjects, or session identifiers.
+- **SSO (`SSO-2001`–`SSO-2012`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail. Administrator-forced SSO sign-outs are recorded as **sessions revoked** (`SSO-2012`, counts only — never subjects or session identifiers). Self-service **sign out everywhere** is recorded under the same `SSO-2012` code with the signed-in user as both `actor` and `target` and `selfService=true` in the detail (counts only). Single-session revocations (self-service and Admin) are also recorded under `SSO-2012` with `singleSession=true` and counts only (`registrationsRemoved=1 localSessionsTerminated=<n>` — never the handle, provider, subject, or session identifiers). Provider-scoped emergency kill switches are recorded as **provider sessions revoked** (`SSO-2014`), with the provider id as `target` and counts only in the detail (`registrationsRemoved`, `affectedUsers`, `localSessionsTerminated`, `pendingLoginTxCancelled`) — never user names, subjects, or session identifiers.
 - **SCIM admin (`SCIM-3001`–`SCIM-3008`):** provisioning **enabled / disabled**, named bearer token **created / revoked / updated (metadata edit) / rotated** (`SCIM-3007` / `SCIM-3008`, recording the token id, name, scopes, expiry, and rotation overlap minutes), and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
 - **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted**, **deactivated-user reactivation** (`SCIM-3104`, recorded with the acting administrator as `actor` when an Administrator clears a stale deactivation entry — see **Deactivated users** below), and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
@@ -2071,6 +2071,7 @@ page before the resource runs):
 |---|---|---|
 | `GET` | `/services/auth/admin/users/{userName}/sessions` | List the target user's live SSO session registrations (`protocol`, `providerId`, `registrationIdHashPrefix`, `createdAtEpochMs`, `expiresAtEpochMs`). `404` when the user does not exist. |
 | `POST` | `/services/auth/admin/users/{userName}/sessions/revoke-all` | Force sign-out everywhere: clear the target's registrations, bump `SESSION_VERSION`, and terminate this node's local SSO sessions. |
+| `DELETE` | `/services/auth/admin/users/{userName}/sessions/{sessionHandle}` | Revoke one selected session (#9951): remove only that registration (the opaque `registrationIdHashPrefix` handle) and terminate the matching local session on this node; sibling sessions stay signed in. Returns `404` when the handle is unknown or owned by another user and `409` when the handle matches more than one session. |
 
 Safety properties:
 
@@ -2109,6 +2110,21 @@ Safety properties:
   and MFA factor, recovery-code, auth-token, and trusted-device rows — is case-insensitive, so
   a session or factor recorded under identity-provider casing (for example `Alice`) is matched
   by the canonical CMS account name (`alice`).
+- **Single-session revoke (#9951):** `DELETE /services/auth/admin/users/{userName}/sessions/{sessionHandle}`
+  removes exactly the selected registration (the opaque `registrationIdHashPrefix` handle) and
+  terminates the matching local session on this node. It never bumps `SESSION_VERSION` and
+  records no revocation tombstone, so the target user's sibling sessions stay signed in and
+  in-flight sign-ins are unaffected. It still requires the Admin role, refuses the acting
+  administrator's own account and system service accounts (HTTP `400`), enforces recent
+  step-up MFA when the acting administrator is enrolled (HTTP `428`; administrators without
+  an enrolled factor are not blocked), answers `404` when the handle is unknown or owned by
+  another user, and `409` when the handle matches more than one session (refresh and retry).
+  Every successful single-session revocation writes `SSO-2012` with the acting administrator
+  as `actor`, the target user as `target`, and counts only in the detail
+  (`singleSession=true registrationsRemoved=1 localSessionsTerminated=<n>` — never the handle,
+  provider, subject, or session identifiers). Each session row in the Factor inspector has an
+  inline-confirmed **Revoke** button that prompts for step-up MFA inline when the server
+  answers `428` and retries.
 
 ## Self-service active SSO sessions and sign-out everywhere (#9909)
 
@@ -2125,6 +2141,7 @@ user name is accepted; HTTP `401` when not authenticated):
 |---|---|---|
 | `GET` | `/services/auth/mfa/sessions` | List the signed-in user's live SSO session registrations (`protocol`, `providerId`, `registrationIdHashPrefix`, `createdAtEpochMs`, `expiresAtEpochMs`) plus `passkeyAvailable`. |
 | `POST` | `/services/auth/mfa/sessions/revoke-all` | Sign out everywhere: clear the signed-in user's registrations, cancel pending login transactions, bump `SESSION_VERSION`, terminate this node's local SSO sessions, and emit an SSO audit event. |
+| `DELETE` | `/services/auth/mfa/sessions/{sessionHandle}` | Revoke one selected session (#9951): remove only that registration (the opaque `registrationIdHashPrefix` handle) and terminate the matching local session; sibling sessions stay signed in. Returns `404` when the handle is unknown or owned by another user and `409` when the handle matches more than one session (refresh and retry). |
 
 Safety and behavior properties:
 
@@ -2132,12 +2149,22 @@ Safety and behavior properties:
   prefix of the registration-id hash, and instants only. Raw IdP subjects (OIDC `sub`/SAML
   NameID), session identifiers (`sid`/SAML SessionIndex), tokens, and full registration
   hashes never cross this API, and the profile UI does not display the hash prefix.
-- **Step-up when MFA is enrolled:** `POST .../sessions/revoke-all` requires a recent MFA
-  verification when the signed-in user has an enrolled factor (HTTP `428`
-  `STEP_UP_REQUIRED` when the window has lapsed); users without an enrolled factor are not
-  blocked. The **Sign out everywhere** button opens an inline confirmation first, then the
-  inline step-up prompt (with the passkey option when a passkey is enrolled) and retries
-  the revocation automatically.
+- **Step-up when MFA is enrolled:** `POST .../sessions/revoke-all` and
+  `DELETE .../sessions/{sessionHandle}` require a recent MFA verification when the signed-in
+  user has an enrolled factor (HTTP `428` `STEP_UP_REQUIRED` when the window has lapsed);
+  users without an enrolled factor are not blocked. The **Sign out everywhere** button and
+  each session row's **Revoke** button open an inline confirmation first, then the inline
+  step-up prompt (with the passkey option when a passkey is enrolled) and retry the
+  revocation automatically.
+- **Single-session revoke (#9951):** **Revoke** on one session row removes exactly that
+  registration and terminates the matching session on this node — sibling sessions stay
+  signed in, no `SESSION_VERSION` bump is performed, and no revocation tombstone is recorded,
+  so in-flight sign-ins for the same account are unaffected. The handle is the same opaque
+  12-hex-character registration-hash prefix shown in listings; a handle that does not exist
+  or belongs to another user answers `404`, and raw registration ids never cross the API.
+  The profile UI drops only the revoked row from the list; a successful single-session
+  revocation is audited under `SSO-2012` with `selfService=true singleSession=true` and
+  counts only in the detail.
 - **Same enforcement as Admin force sign-out:** the self-service revocation reuses the
   shared sequence from the Admin endpoint (#9657), so it clears the shared registrations
   on every node (case-insensitive user matching), records subject-scoped and

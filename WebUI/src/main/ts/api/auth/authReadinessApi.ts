@@ -926,3 +926,25 @@ export async function revokeAllAdminUserSsoSessions(
     rethrowStepUpOrForbidden(err);
   }
 }
+
+export async function revokeAdminUserSsoSession(
+  userName: string,
+  sessionHandle: string,
+): Promise<MfaActionResult> {
+  const cleanUser = (userName ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  const cleanHandle = (sessionHandle ?? "").trim();
+  if (!cleanHandle) {
+    throw new Error("Session handle is required");
+  }
+  try {
+    const payload = await del<unknown>(
+      PATHS.authAdminUserSsoSession(cleanUser, cleanHandle),
+    );
+    return unwrapMfaActionResult(payload);
+  } catch (err) {
+    rethrowStepUpOrForbidden(err);
+  }
+}

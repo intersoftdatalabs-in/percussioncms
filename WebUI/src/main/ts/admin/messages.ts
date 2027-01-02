@@ -367,6 +367,11 @@ export const ADMIN_MSG = {
     "perc.ui.admin.authreadiness@Sign out all sessions",
   AUTH_FACTOR_SSO_SIGN_OUT_ALL_CONFIRM:
     "perc.ui.admin.authreadiness@Confirm sign out all",
+  /** Admin single-session SSO revocation (#9951) */
+  AUTH_FACTOR_SSO_SESSION_REVOKE_BTN: "perc.ui.profile.modern@Revoke",
+  AUTH_FACTOR_SSO_SESSION_CONFIRM_PROMPT:
+    "perc.ui.admin.authreadiness@Revoke this SSO session? Other sessions for this user stay signed in.",
+  AUTH_FACTOR_SSO_SESSION_REVOKE_CONFIRM: "perc.ui.profile.modern@Confirm revoke",
 
   /** Package Manager tab & grid (#8046 / #8052) */
   TAB_PACKAGES: "perc.ui.admin@Packages",

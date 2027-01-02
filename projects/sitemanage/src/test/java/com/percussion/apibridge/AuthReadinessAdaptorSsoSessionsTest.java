@@ -134,6 +134,9 @@ class AuthReadinessAdaptorSsoSessionsTest {
 
     assertThrows(SecurityException.class, () -> editor.getAdminUserSsoSessions("alice"));
     assertThrows(SecurityException.class, () -> editor.revokeAllAdminUserSsoSessions("alice"));
+    assertThrows(
+        SecurityException.class,
+        () -> editor.revokeAdminUserSsoSession("alice", "abcdef012345"));
     verifyNoInteractions(dao, users, mfa);
   }
 
@@ -290,6 +293,161 @@ class AuthReadinessAdaptorSsoSessionsTest {
     assertTrue(detail.contains("pendingLoginTxCancelled=0"));
     assertFalse(detail.contains("sub-alice"));
     assertFalse(detail.contains("sid-1"));
+  }
+
+  @Test
+  void singleSessionRevokeRequiresStepUpAndGuardrailsBeforeAnyMutation() throws Exception {
+    seedSessions();
+    when(users.find("alice")).thenReturn(user("alice"));
+    when(users.find("admin1")).thenReturn(user("admin1"));
+    when(users.find("svc-batch")).thenReturn(user("svc-batch"));
+    when(accountSecurity.isSystemServiceUser("svc-batch")).thenReturn(true);
+    String handle = IPSSsoStateStore.sha256Hex("reg-alice-oidc").substring(0, 12);
+
+    AuthReadinessAdaptor admin = adaptor(List.of("Admin"), "admin1");
+
+    // Step-up missing (enrolled administrator): nothing removed, no version bump.
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfa)
+        .requireStepUpIfEnrolled("admin1", session);
+    assertThrows(
+        PSStepUpRequiredException.class, () -> admin.revokeAdminUserSsoSession("alice", handle));
+    assertEquals(2, store.findSessionRegistrationsByUser("alice", System.currentTimeMillis()).size());
+    verify(dao, never()).incrementSessionVersion(org.mockito.ArgumentMatchers.anyString());
+
+    // Unenrolled administrator passes the step-up check; self-target and system-service targets
+    // are refused before mutation.
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUpIfEnrolled("admin1", session);
+    IllegalArgumentException self =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> admin.revokeAdminUserSsoSession("admin1", handle));
+    assertTrue(self.getMessage().contains("own account"));
+    IllegalArgumentException system =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> admin.revokeAdminUserSsoSession("svc-batch", handle));
+    assertTrue(system.getMessage().contains("System service accounts"));
+    IllegalArgumentException invalid =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> admin.revokeAdminUserSsoSession("alice", "not-hex!"));
+    assertTrue(invalid.getMessage().contains("Valid session handle"));
+    assertEquals(2, store.findSessionRegistrationsByUser("alice", System.currentTimeMillis()).size());
+    verify(dao, never()).incrementSessionVersion(org.mockito.ArgumentMatchers.anyString());
+    verify(dao, never())
+        .cancelPendingLoginTxForUser(org.mockito.ArgumentMatchers.anyString());
+  }
+
+  @Test
+  void singleSessionRevokeRejectsUnknownOrForeignHandleAndStoreOutage() throws Exception {
+    seedSessions();
+    when(users.find("alice")).thenReturn(user("alice"));
+    AuthReadinessAdaptor admin = adaptor(List.of("Admin"), "admin1");
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUpIfEnrolled("admin1", session);
+
+    // Another user's handle under alice: NOT_FOUND (IllegalArgumentException -> HTTP 404) and
+    // nothing removed.
+    String bobHandle = IPSSsoStateStore.sha256Hex("reg-bob").substring(0, 12);
+    IllegalArgumentException missing =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> admin.revokeAdminUserSsoSession("alice", bobHandle));
+    assertTrue(missing.getMessage().contains("not found"));
+    assertEquals(1, store.findSessionRegistrationsByUser("bob", System.currentTimeMillis()).size());
+    assertEquals(2, store.findSessionRegistrationsByUser("alice", System.currentTimeMillis()).size());
+
+    // Store unavailable: conflict before any mutation.
+    AuthReadinessAdaptor noStore =
+        new AuthReadinessAdaptor(
+            mock(IPSAuthReadinessService.class),
+            mock(IPSAuthMailService.class),
+            dao,
+            users,
+            mock(IPSAccountRecoveryService.class),
+            mfa,
+            accountSecurity,
+            () -> List.of("Admin"),
+            () -> "admin1",
+            () -> session,
+            () -> "10.0.0.1");
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            noStore.revokeAdminUserSsoSession(
+                "alice", IPSSsoStateStore.sha256Hex("reg-alice-oidc").substring(0, 12)));
+    verify(dao, never()).incrementSessionVersion(org.mockito.ArgumentMatchers.anyString());
+  }
+
+  @Test
+  void singleSessionRevokeRemovesOnlySelectedSessionAndAudits() throws Exception {
+    seedSessions();
+    when(users.find("alice")).thenReturn(user("alice"));
+    AuthReadinessAdaptor admin = adaptor(List.of("Admin"), "admin1");
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUpIfEnrolled("admin1", session);
+    String handle = IPSSsoStateStore.sha256Hex("reg-alice-oidc").substring(0, 12);
+
+    ConcurrentMemoryAuditLogRepository audit = captureAudit();
+    audit.clear();
+    MfaActionResult result = admin.revokeAdminUserSsoSession("alice", handle);
+
+    assertTrue(result.isSuccess());
+    assertTrue(result.getMessage().contains("alice"));
+    // Only the selected row is removed: alice's sibling SAML session and bob's session survive,
+    // and no SESSION_VERSION bump or pending-login cancellation is performed.
+    var remaining = store.findSessionRegistrationsByUser("alice", System.currentTimeMillis());
+    assertEquals(1, remaining.size());
+    assertEquals("SAML", remaining.get(0).protocol().name());
+    assertEquals(1, store.findSessionRegistrationsByUser("bob", System.currentTimeMillis()).size());
+    verify(dao, never()).incrementSessionVersion(org.mockito.ArgumentMatchers.anyString());
+    verify(dao, never())
+        .cancelPendingLoginTxForUser(org.mockito.ArgumentMatchers.anyString());
+
+    // Structured SSO audit: acting administrator, target user, counts only, singleSession marker.
+    List<AuditRecord> records =
+        audit.findAll().stream().filter(r -> "SSO-2012".equals(r.code().qualifiedCode())).toList();
+    assertEquals(1, records.size());
+    AuditRecord record = records.get(0);
+    assertEquals(AuditModule.SSO, record.code().module());
+    assertEquals("admin1", record.actor().orElseThrow());
+    assertEquals("alice", record.target().orElseThrow());
+    String detail = record.attributes().get("detail");
+    assertTrue(detail.contains("singleSession=true"));
+    assertTrue(detail.contains("registrationsRemoved=1"));
+    assertFalse(detail.contains("sub-alice"));
+    assertFalse(detail.contains("sid-1"));
+    assertFalse(detail.contains(handle));
+  }
+
+  @Test
+  void singleSessionRevokeMapsAmbiguousHandleToConflict() throws Exception {
+    long now = System.currentTimeMillis();
+    long expiry = now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String firstId = "reg-amb-a";
+    char shared = IPSSsoStateStore.sha256Hex(firstId).charAt(0);
+    String secondId = null;
+    for (int i = 0; i < 10_000 && secondId == null; i++) {
+      String candidate = "reg-amb-b-" + i;
+      if (IPSSsoStateStore.sha256Hex(candidate).charAt(0) == shared) {
+        secondId = candidate;
+      }
+    }
+    store.recordSessionRegistration(
+        firstId, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-1", "alice", now,
+        expiry);
+    store.recordSessionRegistration(
+        secondId, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-2", "alice",
+        now + 1L, expiry);
+    when(users.find("alice")).thenReturn(user("alice"));
+    AuthReadinessAdaptor admin = adaptor(List.of("Admin"), "admin1");
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUpIfEnrolled("admin1", session);
+
+    IllegalStateException failure =
+        assertThrows(
+            IllegalStateException.class,
+            () -> admin.revokeAdminUserSsoSession("alice", String.valueOf(shared)));
+    assertTrue(failure.getMessage().contains("multiple sessions"));
+    assertEquals(2, store.findSessionRegistrationsByUser("alice", now + 2_000L).size());
   }
 
   @Test

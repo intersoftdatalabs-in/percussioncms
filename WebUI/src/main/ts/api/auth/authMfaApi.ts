@@ -486,3 +486,14 @@ export async function revokeAllMySsoSessions(): Promise<MfaActionResult> {
   const payload = await post<unknown>(PATHS.AUTH_MFA_SESSIONS_REVOKE_ALL);
   return unwrapMfaActionResult(payload);
 }
+
+export async function revokeMySsoSession(
+  sessionHandle: string,
+): Promise<MfaActionResult> {
+  const cleanHandle = (sessionHandle ?? "").trim();
+  if (!cleanHandle) {
+    throw new Error("Session handle is required");
+  }
+  const payload = await del<unknown>(PATHS.authMfaSession(cleanHandle));
+  return unwrapMfaActionResult(payload);
+}

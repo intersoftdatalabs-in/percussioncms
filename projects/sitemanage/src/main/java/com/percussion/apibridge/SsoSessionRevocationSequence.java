@@ -50,7 +50,69 @@ final class SsoSessionRevocationSequence {
       int localSessionsTerminated,
       int pendingLoginTxCancelled) {}
 
+  /**
+   * Outcome of one single-session revocation (#9951): the shared-store result plus how many local
+   * sessions this node terminated (never session/secret material or the handle).
+   */
+  record SessionOutcome(
+      IPSSsoStateStore.SessionRegistrationRemovalOutcome storeOutcome,
+      int localSessionsTerminated) {}
+
   private SsoSessionRevocationSequence() {}
+
+  /**
+   * Validates and normalizes one opaque registration-id hash handle (#9951).
+   *
+   * @throws IllegalArgumentException when the handle is blank or not a 1–64 character hex string
+   */
+  static String requireValidSessionHandle(String sessionHandle) {
+    String handle = IPSSsoStateStore.normalizeRegistrationHandle(sessionHandle);
+    if (handle == null) {
+      throw new IllegalArgumentException("Valid session handle is required");
+    }
+    return handle;
+  }
+
+  /**
+   * Runs the single-session revocation sequence for one canonical CMS account (#9951): removes the
+   * selected live registration from the shared store first (its own committed transaction — see
+   * the class note), then terminates the matching local SSO session on this node. Unlike the bulk
+   * sequences, no revocation tombstone is recorded and {@code SESSION_VERSION} is deliberately
+   * not bumped, so sibling sessions (and in-flight sign-ins) for the same account stay untouched.
+   *
+   * @param cleanTarget canonical CMS user name (already validated/trimmed by the caller)
+   * @param sessionHandle normalized opaque registration-id hash handle from a session listing
+   * @param store shared SSO state store (registrations)
+   * @return the shared-store outcome plus local termination count (0 unless the row was removed)
+   */
+  static SessionOutcome revokeSingle(
+      String cleanTarget, String sessionHandle, IPSSsoStateStore store) {
+    IPSSsoStateStore.SessionRegistrationRemovalOutcome outcome =
+        store.removeSessionRegistrationByHandle(
+            cleanTarget, sessionHandle, System.currentTimeMillis());
+    int localTerminated = 0;
+    if (outcome == IPSSsoStateStore.SessionRegistrationRemovalOutcome.REMOVED) {
+      localTerminated = terminateLocalSsoSessionByHandle(cleanTarget, sessionHandle);
+    }
+    return new SessionOutcome(outcome, localTerminated);
+  }
+
+  /**
+   * Terminate this node's local OIDC/SAML session matching one opaque registration-id hash
+   * handle (#9951). Best effort: the shared registration row is already removed and a local
+   * termination failure is logged, never surfaced.
+   */
+  static int terminateLocalSsoSessionByHandle(String cleanTarget, String sessionHandle) {
+    try {
+      return PSSsoSessionTerminator.terminateSessionByHandle(cleanTarget, sessionHandle);
+    } catch (RuntimeException ex) {
+      log.warn(
+          "Local SSO single-session termination skipped for {}: {}",
+          cleanTarget,
+          ex.getMessage());
+      return 0;
+    }
+  }
 
   /**
    * Runs the shared sign-out-everywhere enforcement sequence for one canonical CMS account.

@@ -54,6 +54,7 @@ import org.springframework.beans.factory.annotation.Autowired;
  *   POST   /Rhythmyx/services/auth/mfa/recovery-codes/regenerate
  *   GET    /Rhythmyx/services/auth/mfa/sessions
  *   POST   /Rhythmyx/services/auth/mfa/sessions/revoke-all
+ *   DELETE /Rhythmyx/services/auth/mfa/sessions/{sessionHandle}
  * </pre>
  */
 @PSSiteManageBean(value = "restAuthMfaResource")
@@ -360,6 +361,63 @@ public class AuthMfaResource {
       })
   public MfaActionResult revokeAllMySsoSessions() {
     return executeMapped(() -> requireAdaptor().revokeAllMySsoSessions());
+  }
+
+  @DELETE
+  @Path("/sessions/{sessionHandle}")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Revoke one active SSO session for the signed-in user (#9951)",
+      description =
+          "Self-service single-session revocation: removes exactly the signed-in user's live SSO"
+              + " session registration selected by its opaque registration-hash prefix and"
+              + " terminates the matching session on this node. Sibling sessions stay signed in."
+              + " Requires recent step-up MFA when enrolled (HTTP 428). Answers HTTP 404 when the"
+              + " handle is unknown or owned by another user, and HTTP 409 when the handle matches"
+              + " more than one session (refresh and retry).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "SSO session revoked",
+            content = @Content(schema = @Schema(implementation = MfaActionResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid session handle"),
+        @ApiResponse(responseCode = "401", description = "Not authenticated"),
+        @ApiResponse(
+            responseCode = "404",
+            description = "No live session with that handle for the signed-in user"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "SSO session store unavailable or ambiguous session handle"),
+        @ApiResponse(responseCode = "428", description = "Step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor unavailable")
+      })
+  public MfaActionResult revokeMySsoSession(@PathParam("sessionHandle") String sessionHandle) {
+    return executeMappedNotFound(() -> requireAdaptor().revokeMySsoSession(sessionHandle));
+  }
+
+  /**
+   * Runs {@code call} through {@link #executeMapped(Supplier)} and re-maps a {@code not found}
+   * {@link IllegalArgumentException} (which the shared mapper turns into HTTP 400) to HTTP 404, so
+   * an unknown session handle and another user's handle are indistinguishable from a missing
+   * session (#9951).
+   */
+  private <T> T executeMappedNotFound(Supplier<T> call) {
+    try {
+      return executeMapped(call);
+    } catch (WebApplicationException e) {
+      if (e.getResponse() != null
+          && e.getResponse().getStatus() == 400
+          && e.getCause() instanceof IllegalArgumentException iae
+          && isNotFound(iae)) {
+        throw jsonError(404, "NOT_FOUND", iae.getMessage(), iae);
+      }
+      throw e;
+    }
+  }
+
+  private static boolean isNotFound(IllegalArgumentException e) {
+    String msg = e.getMessage();
+    return msg != null && msg.toLowerCase(java.util.Locale.ROOT).contains("not found");
   }
 
   private <T> T executeMapped(Supplier<T> call) {

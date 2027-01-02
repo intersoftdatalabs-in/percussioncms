@@ -62,4 +62,14 @@ public interface IAuthMfaAdaptor {
    * transactions, bumps {@code SESSION_VERSION}, and terminates this node's local SSO sessions.
    */
   MfaActionResult revokeAllMySsoSessions();
+
+  /**
+   * Self-service single-session revocation (#9951): removes exactly one of the signed-in user's
+   * live SSO session registrations selected by its opaque registration-id hash handle (the
+   * {@code registrationIdHashPrefix} from the session list) and terminates the matching local
+   * session. Sibling sessions stay live — no session-version bump and no revocation tombstone.
+   * Requires recent step-up when MFA is enrolled; a handle that is unknown or owned by another
+   * user throws {@link IllegalArgumentException} (HTTP 404).
+   */
+  MfaActionResult revokeMySsoSession(String sessionHandle);
 }

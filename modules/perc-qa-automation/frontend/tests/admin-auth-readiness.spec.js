@@ -1476,6 +1476,145 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test("factor inspector revokes one SSO session inline without signing out all (#9951)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    await mockReadinessReport(page);
+    let revokedHandle = null;
+    let sessions = [
+      {
+        protocol: "OIDC",
+        providerId: "corp",
+        registrationIdHashPrefix: "0123abcdef45",
+        createdAtEpochMs: 1767225600000,
+        expiresAtEpochMs: 1767312000000,
+      },
+      {
+        protocol: "SAML",
+        providerId: "corp-saml",
+        registrationIdHashPrefix: "6789abcdef01",
+        createdAtEpochMs: 1767225660000,
+        expiresAtEpochMs: 1767312060000,
+      },
+    ];
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (
+        request.method() === "DELETE" &&
+        /\/sessions\/0123abcdef45$/.test(url)
+      ) {
+        revokedHandle = "0123abcdef45";
+        sessions = sessions.filter(
+          (s) => s.registrationIdHashPrefix !== "0123abcdef45",
+        );
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            MfaActionResult: {
+              success: true,
+              message: "Revoked 1 active SSO session for user qa-no-mfa.",
+            },
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ArrayList: sessions.map((session) => ({
+              AdminSsoSessionSummary: session,
+            })),
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName: "qa-no-mfa",
+              providerType: "INTERNAL",
+              mfaEnrollmentState: "NONE",
+              passkeys: [],
+              totpFactors: [],
+              trustedDevices: [],
+              trustedDeviceCount: 0,
+              recoveryCodesRemaining: 0,
+            },
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: mockAdminUserPolicyBody(),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(
+      page.getByTestId("auth-factor-sso-session-row-1"),
+    ).toBeVisible({ timeout: 20_000 });
+
+    // First click only arms the per-row inline confirmation; nothing is sent yet.
+    await page.getByTestId("auth-factor-sso-session-revoke-0").click();
+    await expect(
+      page.getByTestId("auth-factor-sso-session-confirm-text-0"),
+    ).toContainText(/Other sessions for this user stay signed in/i);
+    expect(revokedHandle).toBeNull();
+
+    // Cancel leaves both rows listed.
+    await page.getByTestId("auth-factor-sso-session-revoke-cancel-0").click();
+    await expect(
+      page.getByTestId("auth-factor-sso-session-revoke-0"),
+    ).toBeVisible();
+    expect(revokedHandle).toBeNull();
+
+    await page.getByTestId("auth-factor-sso-session-revoke-0").click();
+    await page
+      .getByTestId("auth-factor-sso-session-revoke-confirm-0")
+      .click();
+    await expect(page.getByTestId("auth-factor-status")).toContainText(
+      "Revoked 1 active SSO session for user qa-no-mfa.",
+      { timeout: 20_000 },
+    );
+    expect(revokedHandle).toBe("0123abcdef45");
+
+    // Only the selected row is gone; the sibling SAML session stays listed.
+    await expect(
+      page.getByTestId("auth-factor-sso-session-row-1"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByTestId("auth-factor-sso-session-row-0"),
+    ).toContainText("corp-saml");
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
   test("live cell serves the admin SSO sessions endpoint with Admin RBAC (#9657)", async ({
     page,
   }) => {

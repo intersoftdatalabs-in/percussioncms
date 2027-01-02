@@ -175,4 +175,9 @@ public class TestAuthMfaAdaptor implements IAuthMfaAdaptor {
   public MfaActionResult revokeAllMySsoSessions() {
     return new MfaActionResult(true, "Signed out everywhere");
   }
+
+  @Override
+  public MfaActionResult revokeMySsoSession(String sessionHandle) {
+    return new MfaActionResult(true, "SSO session revoked");
+  }
 }

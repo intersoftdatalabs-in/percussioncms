@@ -209,4 +209,106 @@ test.describe("Profile active SSO sessions #9909 @profile @security @sso @sessio
 
     expect(relevantConsoleErrors(consoleErrors)).toEqual([]);
   });
+
+  test("revokes one SSO session inline without dropping the sibling session (#9951)", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const consoleErrors = collectConsoleErrors(page);
+    let revokedHandle = null;
+    let sessions = [
+      {
+        protocol: "OIDC",
+        providerId: "corp",
+        registrationIdHashPrefix: "abcdef012345",
+        createdAtEpochMs: 1795000000000,
+        expiresAtEpochMs: 1795086400000,
+      },
+      {
+        protocol: "SAML",
+        providerId: "corp-saml",
+        registrationIdHashPrefix: "9876543210ab",
+        createdAtEpochMs: 1795000060000,
+        expiresAtEpochMs: 1795086460000,
+      },
+    ];
+    // Route interception keeps the test deterministic without a real IdP: the
+    // DELETE contract (opaque handle path, never raw registration ids) and the
+    // UI inline confirmation are exercised live in the browser.
+    await page.route("**/auth/mfa/sessions/abcdef012345", async (route) => {
+      if (route.request().method() === "DELETE") {
+        revokedHandle = "abcdef012345";
+        sessions = sessions.filter(
+          (s) => s.registrationIdHashPrefix !== "abcdef012345",
+        );
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            MfaActionResult: {
+              success: true,
+              message: "SSO session revoked.",
+            },
+          }),
+        });
+      }
+      return route.continue();
+    });
+    await page.route("**/auth/mfa/sessions", async (route) => {
+      if (route.request().method() === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            MySsoSessionListResponse: {
+              sessions,
+              passkeyAvailable: false,
+            },
+          }),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openSecurityProfile(page);
+    await expect(page.getByTestId("perc-profile-sso-session-item")).toHaveCount(
+      2,
+      { timeout: 15_000 },
+    );
+
+    // First click only arms the inline confirmation for the selected row.
+    await page.getByTestId("perc-profile-sso-session-revoke-0").click();
+    await expect(
+      page.getByTestId("perc-profile-sso-session-confirm-text-0"),
+    ).toContainText(/Other sessions stay signed in/i);
+    expect(revokedHandle).toBeNull();
+
+    // Cancel leaves both sessions listed and sends nothing.
+    await page
+      .getByTestId("perc-profile-sso-session-revoke-cancel-0")
+      .click();
+    await expect(
+      page.getByTestId("perc-profile-sso-session-revoke-0"),
+    ).toBeVisible();
+    expect(revokedHandle).toBeNull();
+
+    await page.getByTestId("perc-profile-sso-session-revoke-0").click();
+    await page
+      .getByTestId("perc-profile-sso-session-revoke-confirm-0")
+      .click();
+    await expect(
+      page.getByTestId("perc-profile-sso-sessions-success"),
+    ).toContainText(/SSO session revoked/i, { timeout: 20_000 });
+    expect(revokedHandle).toBe("abcdef012345");
+
+    // Only the selected row is gone; the sibling SAML session stays rendered.
+    await expect(page.getByTestId("perc-profile-sso-session-item")).toHaveCount(
+      1,
+    );
+    await expect(
+      page.getByTestId("perc-profile-sso-sessions-list"),
+    ).toContainText("corp-saml (SAML)");
+    expect(relevantConsoleErrors(consoleErrors)).toEqual([]);
+  });
 });

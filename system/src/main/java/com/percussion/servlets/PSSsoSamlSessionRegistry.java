@@ -421,31 +421,77 @@ final class PSSsoSamlSessionRegistry {
     }
     int terminated = 0;
     for (HttpSession target : targets) {
-      if (target == null) {
-        continue;
+      if (terminateLocalSession(target)) {
+        terminated++;
       }
-      removeSession(target);
-      try {
-        Object sessionId = target.getAttribute(IPSHtmlParameters.SYS_SESSIONID);
-        if (sessionId instanceof String sid && StringUtils.isNotBlank(sid)) {
-          PSUserSession rxSession = PSUserSessionManager.getUserSession(sid);
-          if (rxSession != null) {
-            PSUserSessionManager.releaseUserSession(rxSession);
-          }
-        }
-      } catch (RuntimeException e) {
-        log.debug("SAML force sign-out session release skipped: {}", e.getMessage());
-      }
-      try {
-        target.invalidate();
-      } catch (IllegalStateException ignored) {
-        // Already invalidated.
-      } catch (RuntimeException e) {
-        log.debug("SAML force sign-out session invalidation skipped: {}", e.getMessage());
-      }
-      terminated++;
     }
     return terminated;
+  }
+
+  /**
+   * Terminate the locally registered SAML session belonging to {@code userName} that matches one
+   * opaque registration-id hash handle (#9951 single-session revocation): entries are matched by
+   * owner (case-insensitively) and by the SHA-256 of their raw registration id starting with the
+   * handle, collected under the registry lock, and terminated outside it. Sibling sessions for
+   * the same user stay live; legacy registrations without a captured CMS user cannot be matched.
+   *
+   * @param userName CMS user name the session must belong to (matched case-insensitively)
+   * @param registrationIdHashPrefix normalized lower-case hex handle prefix
+   * @return number of local sessions terminated (0 for a blank user or invalid handle)
+   */
+  static int terminateSessionByHandle(String userName, String registrationIdHashPrefix) {
+    String user = StringUtils.trimToNull(userName);
+    String handle = IPSSsoStateStore.normalizeRegistrationHandle(registrationIdHashPrefix);
+    if (user == null || handle == null) {
+      return 0;
+    }
+    List<HttpSession> targets = new ArrayList<>();
+    synchronized (ENTRIES) {
+      for (Entry entry : ENTRIES.values()) {
+        if (user.equalsIgnoreCase(entry.userName())
+            && PSSsoSessionTerminator.registrationHandleMatches(entry.registrationId(), handle)) {
+          targets.add(entry.session());
+        }
+      }
+    }
+    int terminated = 0;
+    for (HttpSession target : targets) {
+      if (terminateLocalSession(target)) {
+        terminated++;
+      }
+    }
+    return terminated;
+  }
+
+  /**
+   * Terminate one local SAML session: drop the registry entry and shared registration row,
+   * release the RX user session, then invalidate the HTTP session. Best effort; failures are
+   * logged. Returns {@code true} when a live HTTP session handle was invalidated.
+   */
+  private static boolean terminateLocalSession(HttpSession target) {
+    if (target == null) {
+      return false;
+    }
+    removeSession(target);
+    try {
+      Object sessionId = target.getAttribute(IPSHtmlParameters.SYS_SESSIONID);
+      if (sessionId instanceof String sid && StringUtils.isNotBlank(sid)) {
+        PSUserSession rxSession = PSUserSessionManager.getUserSession(sid);
+        if (rxSession != null) {
+          PSUserSessionManager.releaseUserSession(rxSession);
+        }
+      }
+    } catch (RuntimeException e) {
+      log.debug("SAML force sign-out session release skipped: {}", e.getMessage());
+    }
+    try {
+      target.invalidate();
+    } catch (IllegalStateException ignored) {
+      // Already invalidated.
+    } catch (RuntimeException e) {
+      log.debug("SAML force sign-out session invalidation skipped: {}", e.getMessage());
+    }
+    return true;
   }
 
   /** Remove the registration belonging to one session (used after direct invalidation). */

@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.JacksonContextResolver;
@@ -269,6 +270,62 @@ class AuthMfaResourceTest {
     assertEquals(
         401,
         assertThrows(WebApplicationException.class, resource::listMySsoSessions)
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void revokeMySsoSessionDelegatesAndMapsNotFoundAndStatuses() {
+    IAuthMfaAdaptor adaptor = mock(IAuthMfaAdaptor.class);
+    AuthMfaResource resource = new AuthMfaResource(adaptor);
+    MfaActionResult ok = new MfaActionResult(true, "SSO session revoked.");
+    when(adaptor.revokeMySsoSession("abcdef012345")).thenReturn(ok);
+
+    assertSame(ok, resource.revokeMySsoSession("abcdef012345"));
+    verify(adaptor).revokeMySsoSession("abcdef012345");
+
+    // Unknown handle and another user's handle both surface as 404 (#9951).
+    doThrow(new IllegalArgumentException("SSO session not found for the current user."))
+        .when(adaptor)
+        .revokeMySsoSession("abcdef012345");
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> resource.revokeMySsoSession("abcdef012345"))
+            .getResponse()
+            .getStatus());
+
+    // Malformed handle stays a 400.
+    doThrow(new IllegalArgumentException("Valid session handle is required"))
+        .when(adaptor)
+        .revokeMySsoSession("bad!");
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.revokeMySsoSession("bad!"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new PSStepUpRequiredException("Step up required"))
+        .when(adaptor)
+        .revokeMySsoSession("abcdef012345");
+    assertEquals(
+        428,
+        assertThrows(WebApplicationException.class, () -> resource.revokeMySsoSession("abcdef012345"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalStateException("SSO session store is unavailable"))
+        .when(adaptor)
+        .revokeMySsoSession("abcdef012345");
+    assertEquals(
+        409,
+        assertThrows(WebApplicationException.class, () -> resource.revokeMySsoSession("abcdef012345"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new SecurityException("No session")).when(adaptor).revokeMySsoSession("abcdef012345");
+    assertEquals(
+        401,
+        assertThrows(WebApplicationException.class, () -> resource.revokeMySsoSession("abcdef012345"))
             .getResponse()
             .getStatus());
   }

@@ -908,6 +908,62 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     }
   }
 
+  @Override
+  public MfaActionResult revokeAdminUserSsoSession(String userName, String sessionHandle) {
+    // Deliberately NOT @Transactional (#9657/#9951): the shared-store removal commits before this
+    // node's local session monitors are acquired, preserving the same lock order as the bulk
+    // sequences.
+    requireAdmin();
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    String actor = requireNotSelfTarget(cleanTarget, "revoke an SSO session");
+    if (accountSecurityService != null && accountSecurityService.isSystemServiceUser(cleanTarget)) {
+      throw new IllegalArgumentException(
+          "System service accounts cannot be signed out here; their service sessions are not"
+              + " interactive SSO sessions.");
+    }
+    String handle = SsoSessionRevocationSequence.requireValidSessionHandle(sessionHandle);
+    IPSSsoStateStore store = resolveSsoStateStore();
+    if (store == null) {
+      throw new IllegalStateException("SSO session store is unavailable");
+    }
+    // Gated like the provider-scoped kill switch: enrolled administrators must have verified
+    // recently (HTTP 428); administrators without an enrolled factor are not blocked.
+    requireAdminStepUp(actor);
+    // Single-session revocation removes only the selected registration (scoped to the target
+    // user) and terminates only the matching local session — sibling sessions stay live, no
+    // revocation tombstone is recorded, and SESSION_VERSION is deliberately not bumped.
+    SsoSessionRevocationSequence.SessionOutcome outcome =
+        SsoSessionRevocationSequence.revokeSingle(cleanTarget, handle, store);
+    return switch (outcome.storeOutcome()) {
+      case REMOVED -> {
+        auditAdminSsoSessionRevoked(actor, cleanTarget, outcome.localSessionsTerminated());
+        yield new MfaActionResult(
+            true, "Revoked 1 active SSO session for user " + cleanTarget + ".");
+      }
+      case AMBIGUOUS ->
+          throw new IllegalStateException(
+              "Session handle matches multiple sessions; refresh the session list and retry.");
+      case NOT_FOUND ->
+          throw new IllegalArgumentException("SSO session not found for user " + cleanTarget);
+    };
+  }
+
+  private static void auditAdminSsoSessionRevoked(
+      String actor, String target, int localSessionsTerminated) {
+    try {
+      // Counts only: never the handle, provider, subject, or session-key material (#9951).
+      PSSystemAuditLogger.ssoEvent(
+          SsoAuditErrorCodes.SESSIONS_REVOKED,
+          actor,
+          target,
+          "singleSession=true registrationsRemoved=1 localSessionsTerminated="
+              + localSessionsTerminated);
+    } catch (RuntimeException ex) {
+      log.debug("Audit emission skipped for SSO session revoked: {}", ex.getMessage());
+    }
+  }
+
   private PSUser requireTargetUser(String userName) {
     if (StringUtils.isBlank(userName)) {
       throw new IllegalArgumentException("userName is required");

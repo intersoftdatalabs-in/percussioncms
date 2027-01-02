@@ -536,6 +536,38 @@ final class PSSsoOidcSessionRegistry {
   }
 
   /**
+   * Terminate the locally registered OIDC session belonging to {@code userName} that matches one
+   * opaque registration-id hash handle (#9951 single-session revocation): entries are matched by
+   * owner (case-insensitively) and by the SHA-256 of their raw registration id starting with the
+   * handle, collected under the registry lock, and terminated outside it (invalidation re-enters
+   * the registry through the binding listener). Sibling sessions for the same user stay live.
+   *
+   * @param userName CMS user name the session must belong to (matched case-insensitively)
+   * @param registrationIdHashPrefix normalized lower-case hex handle prefix
+   * @return number of local sessions terminated (0 for a blank user or invalid handle)
+   */
+  static int terminateSessionByHandle(String userName, String registrationIdHashPrefix) {
+    String user = StringUtils.trimToNull(userName);
+    String handle = IPSSsoStateStore.normalizeRegistrationHandle(registrationIdHashPrefix);
+    if (user == null || handle == null) {
+      return 0;
+    }
+    List<Entry> targets = new ArrayList<>();
+    synchronized (ENTRIES) {
+      for (Entry entry : ENTRIES.values()) {
+        if (user.equalsIgnoreCase(entry.userName())
+            && PSSsoSessionTerminator.registrationHandleMatches(entry.registrationId(), handle)) {
+          targets.add(entry);
+        }
+      }
+    }
+    for (Entry target : targets) {
+      terminateEntry(target);
+    }
+    return targets.size();
+  }
+
+  /**
    * Terminate a session whose registry mapping was dropped at capacity so it cannot remain
    * authenticated without back-channel logout coverage. Best effort; failures are logged.
    */

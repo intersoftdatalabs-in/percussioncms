@@ -37,6 +37,7 @@ import {
   resetAdminUserTotp,
   revokeAdminUserPasskey,
   revokeAdminUserTrustedDevice,
+  revokeAdminUserSsoSession,
   revokeAllAdminUserSsoSessions,
   revokeAllAdminUserTrustedDevices,
   sendAuthMailTest,
@@ -707,6 +708,32 @@ describe("authReadinessApi", () => {
 
     await expect(revokeAllAdminUserSsoSessions(" ")).rejects.toThrow(
       "Target user name is required",
+    );
+
+    // #9951: single-session revocation DELETE with the opaque handle.
+    vi.mocked(client.del).mockResolvedValue({
+      MfaActionResult: {
+        success: true,
+        message: "Revoked 1 active SSO session for user alice.",
+      },
+    });
+    const single = await revokeAdminUserSsoSession(" alice ", " 0123abcdef45 ");
+    expect(single.success).toBe(true);
+    expect(client.del).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "/auth/admin/users/alice/sessions/0123abcdef45",
+      ),
+    );
+    vi.mocked(client.del).mockRejectedValueOnce({
+      status: 428,
+      statusText: "Precondition Required",
+      body: { error: "STEP_UP_REQUIRED", message: "Confirm two-step verification." },
+    });
+    await expect(
+      revokeAdminUserSsoSession("alice", "0123abcdef45"),
+    ).rejects.toBeInstanceOf(StepUpRequiredError);
+    await expect(revokeAdminUserSsoSession("alice", " ")).rejects.toThrow(
+      "Session handle is required",
     );
   });
 
