@@ -21,8 +21,10 @@ import { renderA11yGate } from "./a11y";
 
 function renderDialog(overrides: {
   itemName?: string;
-  onConfirm?: () => void;
+  onConfirm?: (targetFolderPath?: string) => void;
   onCancel?: () => void;
+  targetFolderPath?: string;
+  originalParentMissing?: boolean;
 } = {}) {
   const onConfirm = overrides.onConfirm ?? vi.fn();
   const onCancel = overrides.onCancel ?? vi.fn();
@@ -31,6 +33,8 @@ function renderDialog(overrides: {
       itemName={overrides.itemName}
       onConfirm={onConfirm}
       onCancel={onCancel}
+      targetFolderPath={overrides.targetFolderPath}
+      originalParentMissing={overrides.originalParentMissing}
     />,
   );
   return { ...view, onConfirm, onCancel };
@@ -74,6 +78,67 @@ describe("RestoreConfirmDialog (#8828, parent #4530)", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("destination picker defaults to the original parent and confirms it unchanged (#9919)", () => {
+    const { onConfirm, onCancel } = renderDialog({
+      itemName: "Old Home",
+      targetFolderPath: "/Sites/home",
+    });
+    const dest = screen.getByTestId("explorer-restore-dest") as HTMLInputElement;
+    expect(dest.value).toBe("/Sites/home");
+    expect(screen.queryByTestId("explorer-restore-original-missing")).toBeNull();
+    fireEvent.click(screen.getByTestId("explorer-restore-ok"));
+    expect(onConfirm).toHaveBeenCalledWith("/Sites/home");
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("destination picker passes an edited alternate folder on confirm (#9919)", () => {
+    const { onConfirm } = renderDialog({
+      itemName: "Old Home",
+      targetFolderPath: "/Sites/home",
+    });
+    fireEvent.change(screen.getByTestId("explorer-restore-dest"), {
+      target: { value: " /Assets/archive " },
+    });
+    fireEvent.click(screen.getByTestId("explorer-restore-ok"));
+    expect(onConfirm).toHaveBeenCalledWith("/Assets/archive");
+  });
+
+  it("blank destination stays in the dialog without confirming (#9919)", () => {
+    const { onConfirm } = renderDialog({
+      itemName: "Old Home",
+      targetFolderPath: "/Sites/home",
+    });
+    fireEvent.change(screen.getByTestId("explorer-restore-dest"), {
+      target: { value: "   " },
+    });
+    fireEvent.click(screen.getByTestId("explorer-restore-ok"));
+    expect(screen.getByTestId("explorer-restore-dest-error")).toBeTruthy();
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("missing original parent is highlighted; blank confirms original-parent attempt, typed alternate passes through (#9919)", () => {
+    const { onConfirm } = renderDialog({
+      itemName: "Old Home",
+      targetFolderPath: "",
+      originalParentMissing: true,
+    });
+    expect(screen.getByTestId("explorer-restore-original-missing")).toHaveTextContent(
+      /Original folder is no longer available/,
+    );
+    fireEvent.click(screen.getByTestId("explorer-restore-ok"));
+    expect(onConfirm).toHaveBeenCalledWith(undefined);
+    fireEvent.change(screen.getByTestId("explorer-restore-dest"), {
+      target: { value: "/Assets/archive" },
+    });
+    fireEvent.click(screen.getByTestId("explorer-restore-ok"));
+    expect(onConfirm).toHaveBeenCalledWith("/Assets/archive");
+  });
+
+  it("no destination picker in bulk confirm (#9919)", () => {
+    renderDialog();
+    expect(screen.queryByTestId("explorer-restore-dest")).toBeNull();
   });
 
   it("Tab trap wraps focus at both edges of the dialog", () => {

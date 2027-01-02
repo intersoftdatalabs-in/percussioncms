@@ -502,6 +502,87 @@ public class PSDispatchingPathService implements IPSPathService, IPSPathRecycleS
     return new PSNoContent("Successfully restored folder with guid: " + guid);
   }
 
+  @Override
+  public PSNoContent restoreFolder(String guid, String targetFolderPath)
+      throws PSPathServiceException {
+    if (targetFolderPath == null || targetFolderPath.trim().isEmpty()) {
+      return restoreFolder(guid);
+    }
+    String target = normalizeRestoreTarget(targetFolderPath);
+    var item = findRecycledItemForRestore(guid);
+    if (findFolderSummary(target) == null) {
+      throw new PSPathServiceException("Target folder not found: " + target);
+    }
+    rejectRestoreNameCollision(item, target, guid);
+    try {
+      recycleService.restoreFolder(guid, target);
+    } catch (IllegalArgumentException | IllegalStateException e) {
+      throw new PSPathServiceException(e.getMessage());
+    }
+    return new PSNoContent(
+        "Successfully restored folder with guid: " + guid + " to target folder: " + target);
+  }
+
+  /**
+   * Trims a restore destination path and drops trailing separators so it joins cleanly with the
+   * restored folder name. CMS logical paths always use {@code /} regardless of OS.
+   */
+  static String normalizeRestoreTarget(String targetFolderPath) {
+    String target = targetFolderPath.trim();
+    while (target.endsWith("/")) {
+      target = target.substring(0, target.length() - 1);
+    }
+    return target;
+  }
+
+  private com.percussion.pathmanagement.data.PSPathItem findRecycledItemForRestore(String guid)
+      throws PSPathServiceException {
+    try {
+      var item = folderHelper.findItemById(guid, RECYCLED_TYPE);
+      if (item == null) {
+        throw new PSPathServiceException("Recycled folder not found: " + guid);
+      }
+      return item;
+    } catch (PSPathServiceException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error(
+          "Error finding item properties by id when restoring folder: {}, Error: {}",
+          guid,
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new PSPathServiceException("Error restoring folder. See log for details.");
+    }
+  }
+
+  private com.percussion.share.data.IPSItemSummary findFolderSummary(String path) {
+    try {
+      return folderHelper.findFolder(path);
+    } catch (Exception e) {
+      log.debug(
+          "Restore target folder lookup failed for {}: {}",
+          path,
+          PSExceptionUtils.getMessageForLog(e));
+      return null;
+    }
+  }
+
+  private void rejectRestoreNameCollision(
+      com.percussion.pathmanagement.data.PSPathItem item, String target, String guid)
+      throws PSPathServiceException {
+    String name = item.getName() == null ? "" : item.getName().trim();
+    if (name.isEmpty()) {
+      return;
+    }
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9919,
+    // same as #6359/#6367) — slash joins the folder name to the CMS repository path, not an OS path.
+    var existing = findFolderSummary(target + "/" + name);
+    if (existing != null && !guid.equals(existing.getId() == null ? "" : existing.getId().trim())) {
+      throw new PSPathServiceException(
+          "Error restoring folder. Destination may already contain a folder with the same name.");
+    }
+  }
+
   /**
    * An adapter that is used to register the root path of the {@link PSDispatchingPathService}.
    *

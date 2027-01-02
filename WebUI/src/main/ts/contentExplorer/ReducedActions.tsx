@@ -54,6 +54,7 @@ import { ExplorerConfirmDialog } from "./ExplorerConfirmDialog";
 import { ExplorerPromptDialog } from "./ExplorerPromptDialog";
 import { FolderRenameDialog } from "./FolderRenameDialog";
 import { RestoreConfirmDialog } from "./RestoreConfirmDialog";
+import { originalParentPathForRecycledItem } from "./restoreDestination";
 import { formatCreateAssetError } from "./createAssetErrors";
 import { formatCreateFolderError } from "./createFolderErrors";
 import { formatCreatePageError } from "./createPageErrors";
@@ -145,7 +146,7 @@ export interface ReducedActionHandlers {
     newName: string,
   ) => Promise<void>;
   onDelete: (item: PSPathItem) => Promise<void>;
-  onRestore: (item: PSPathItem) => Promise<void>;
+  onRestore: (item: PSPathItem, targetFolderPath?: string) => Promise<void>;
   /**
    * Two or more checked Recycling rows: one confirm owned by the shell
    * (#4884). Absent hosts keep single-item restore.
@@ -817,10 +818,18 @@ export const ReducedActions = React.forwardRef<
             (restoreItem.name ?? restoreItem.path ?? restoreItem.id ?? "").trim() ||
             undefined
           }
-          onConfirm={() => {
+          targetFolderPath={
+            originalParentPathForRecycledItem(restoreItem) ?? ""
+          }
+          originalParentMissing={
+            originalParentPathForRecycledItem(restoreItem) === null
+          }
+          onConfirm={(targetFolderPath) => {
             const target = restoreItem;
             setRestoreItem(null);
-            void runItemAction("restore", () => handlers.onRestore(target));
+            void runItemAction("restore", () =>
+              handlers.onRestore(target, targetFolderPath),
+            );
           }}
           onCancel={() => setRestoreItem(null)}
         />
@@ -1019,8 +1028,11 @@ export function defaultReducedActionHandlers(): ReducedActionHandlers {
       }
       await deleteFolderItem(item.path);
     },
-    onRestore: async (item) => {
-      await restoreRecycledItem(String(item.id ?? "").trim());
+    onRestore: async (item, targetFolderPath) => {
+      await restoreRecycledItem(
+        String(item.id ?? "").trim(),
+        targetFolderPath,
+      );
     },
     onPurge: async (item) => {
       await purgeRecycledItem(String(item.id ?? "").trim());

@@ -381,8 +381,20 @@ describe("pathmanagement URL shape (no double-slash)", () => {
     const cap = mockJson({ Status: { statusCode: 200, message: "Ok" } });
     await restoreRecycledItem("1-101-9");
     expect(cap.lastUrl()).toContain("/rest/folders/recycle/restore/1-101-9");
+    expect(cap.lastUrl()).not.toContain("targetFolderPath");
     expect(foldersRestoreItemUrl("1-101-9")).toContain(
       "/folders/recycle/restore/1-101-9",
+    );
+  });
+
+  it("restoreRecycledItem with a target folder PUTs the alternate-destination query (#9919)", async () => {
+    const cap = mockJson({ Status: { statusCode: 200, message: "Ok" } });
+    await restoreRecycledItem("1-101-9", "/Assets/archive folder");
+    expect(cap.lastUrl()).toContain(
+      "/rest/folders/recycle/restore/1-101-9?targetFolderPath=%2FAssets%2Farchive%20folder",
+    );
+    expect(foldersRestoreItemUrl("1-101-9", "  ")).not.toContain(
+      "targetFolderPath",
     );
   });
 

@@ -792,12 +792,24 @@ export async function deleteFolderItem(itemPath: string): Promise<void> {
 /**
  * Restore a recycled item/folder via {@code PUT /rest/folders/recycle/restore/{guid}}.
  */
-export function foldersRestoreItemUrl(guid: string): string {
+export function foldersRestoreItemUrl(
+  guid: string,
+  targetFolderPath?: string,
+): string {
   const id = encodeURIComponent(String(guid ?? "").trim());
-  return `${PATHS.FOLDERS_RESTORE_ITEM}/${id}`;
+  const base = `${PATHS.FOLDERS_RESTORE_ITEM}/${id}`;
+  const target = String(targetFolderPath ?? "").trim();
+  return target ? `${base}?targetFolderPath=${encodeURIComponent(target)}` : base;
 }
 
-export async function restoreRecycledItem(guid: string): Promise<void> {
+/**
+ * Restore a recycled item/folder, optionally to an alternate live folder
+ * (#9919). A blank target restores to the original parent folder.
+ */
+export async function restoreRecycledItem(
+  guid: string,
+  targetFolderPath?: string,
+): Promise<void> {
   const id = String(guid ?? "").trim();
   if (!id) {
     throw Object.assign(new Error("guid is required"), {
@@ -806,7 +818,7 @@ export async function restoreRecycledItem(guid: string): Promise<void> {
       body: {},
     });
   }
-  await put<unknown>(foldersRestoreItemUrl(id), {});
+  await put<unknown>(foldersRestoreItemUrl(id, targetFolderPath), {});
 }
 
 /**

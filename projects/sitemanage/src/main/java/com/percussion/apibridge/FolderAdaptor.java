@@ -2027,6 +2027,12 @@ public class FolderAdaptor implements IFolderAdaptor {
 
   @Override
   public void restoreRecycledItem(URI baseURI, String guid) throws BackendException {
+    restoreRecycledItem(baseURI, guid, null);
+  }
+
+  @Override
+  public void restoreRecycledItem(URI baseURI, String guid, String targetFolderPath)
+      throws BackendException {
     try {
       checkAPIPermission();
       String id = StringUtils.trimToEmpty(guid);
@@ -2050,6 +2056,12 @@ public class FolderAdaptor implements IFolderAdaptor {
       }
       if (!recycleService.isInRecycler(id)) {
         throw new FolderNotFoundException();
+      }
+
+      String target = normalizeRestoreTargetFolderPath(targetFolderPath);
+      if (target != null) {
+        restoreRecycledItemToTarget(item, id, target);
+        return;
       }
 
       List<String> folderPaths = item.getFolderPaths();
@@ -2096,6 +2108,68 @@ public class FolderAdaptor implements IFolderAdaptor {
     } catch (PSDataServiceException e) {
       throw new BackendException(e);
     }
+  }
+
+  /**
+   * Alternate-target restore (#9919): the destination must be an existing live folder outside the
+   * recycle bin. Missing target is 404 and a destination name-in-use is 409; both reject before
+   * the recycle service mutates anything, so the item stays in the bin.
+   */
+  private void restoreRecycledItemToTarget(PSPathItem item, String id, String target)
+      throws BackendException {
+    if (isRecycleBinTarget(target)) {
+      throw new WebApplicationException(
+          "Target folder is inside the recycle bin", Response.Status.CONFLICT);
+    }
+    if (findRestoreFolder(target) == null) {
+      throw new FolderNotFoundException();
+    }
+    log.debug("Restoring recycled item {} to alternate target folder {}", id, target);
+    try {
+      if (item.isFolder()) {
+        recycleService.restoreFolder(id, target);
+      } else {
+        recycleService.restoreItem(id, target);
+      }
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), Response.Status.NOT_FOUND);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException(e.getMessage(), Response.Status.CONFLICT);
+    }
+  }
+
+  private com.percussion.share.data.IPSItemSummary findRestoreFolder(String target) {
+    try {
+      return folderHelper.findFolder(target);
+    } catch (Exception e) {
+      log.debug(
+          "Restore target folder lookup failed for {}: {}",
+          target,
+          com.percussion.security.error.PSExceptionUtils.getMessageForLog(e));
+      return null;
+    }
+  }
+
+  /**
+   * Normalizes an alternate restore target: {@code null} when blank (original-parent restore),
+   * otherwise trimmed with trailing separators dropped. CMS logical paths always use {@code /}
+   * regardless of OS.
+   */
+  static String normalizeRestoreTargetFolderPath(String targetFolderPath) {
+    if (targetFolderPath == null) {
+      return null;
+    }
+    String target = targetFolderPath.trim();
+    while (target.endsWith("/")) {
+      target = target.substring(0, target.length() - 1);
+    }
+    return target.isEmpty() ? null : target;
+  }
+
+  private static boolean isRecycleBinTarget(String target) {
+    return target.startsWith(PSRecycleService.RECYCLING_ROOT)
+        || target.equals("/Recycling")
+        || target.startsWith("/Recycling/");
   }
 
   @Override

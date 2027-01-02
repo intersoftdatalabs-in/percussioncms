@@ -269,9 +269,12 @@ public class FoldersResource {
   }
 
   /**
-   * Restore a recycled item or folder by GUID to its original folder.
+   * Restore a recycled item or folder by GUID to its original folder, or to an alternate
+   * destination folder when {@code targetFolderPath} is supplied (#9919).
    *
    * @param guid CMS GUID of the recycled item
+   * @param targetFolderPath optional live destination folder path; blank restores to the original
+   *     parent
    * @return status of the restore
    */
   @PUT
@@ -281,11 +284,12 @@ public class FoldersResource {
   @Operation(
       summary = "Restore a recycled item or folder by GUID",
       description =
-          "PUT the recycled item GUID to restore it to its original parent folder. Explorer Recycle"
-              + " uses this for Restore. Missing GUID is 404; non-admin callers 403; destination"
-              + " name-in-use 409.",
+          "PUT the recycled item GUID to restore it to its original parent folder, or pass"
+              + " ?targetFolderPath=<live-folder-path> to restore it under that folder instead"
+              + " (#9919). Explorer Recycle uses this for Restore. Missing GUID or target folder"
+              + " is 404; non-admin callers 403; destination name-in-use 409.",
       responses = {
-        @ApiResponse(responseCode = "404", description = "Recycled item not found"),
+        @ApiResponse(responseCode = "404", description = "Recycled item or target folder not found"),
         @ApiResponse(responseCode = "403", description = "Not authorized to restore"),
         @ApiResponse(
             responseCode = "409",
@@ -296,9 +300,11 @@ public class FoldersResource {
             description = "OK",
             content = @Content(schema = @Schema(implementation = Status.class)))
       })
-  public Status restoreRecycledItem(@PathParam(value = "guid") String guid) {
+  public Status restoreRecycledItem(
+      @PathParam(value = "guid") String guid,
+      @QueryParam("targetFolderPath") String targetFolderPath) {
     try {
-      folderAdaptor.restoreRecycledItem(uriInfo.getBaseUri(), guid);
+      folderAdaptor.restoreRecycledItem(uriInfo.getBaseUri(), guid, targetFolderPath);
       return new Status(200, "Ok");
     } catch (NotAuthorizedException | FolderNotFoundException e) {
       throw e;
