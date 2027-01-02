@@ -61,18 +61,20 @@ export function matchSiteDbName(
     return wanted;
   }
   const underscored = wanted.replace(/\s+/g, "_");
-  for (const site of sites ?? []) {
-    const name = site.name?.trim() ?? "";
-    if (!name) {
-      continue;
-    }
-    if (
-      name === wanted ||
-      name === underscored ||
-      name.replace(/_/g, " ") === wanted ||
-      site.id?.trim() === wanted
-    ) {
-      return name;
+  // Pass 1: exact DB name or site id. Pass 2: spaces/underscores folded.
+  for (const pass of ["exact", "folded"] as const) {
+    for (const site of sites ?? []) {
+      const name = site.name?.trim() ?? "";
+      if (!name) {
+        continue;
+      }
+      const hit =
+        pass === "exact"
+          ? name === wanted || site.id?.trim() === wanted
+          : name === underscored || name.replace(/_/g, " ") === wanted;
+      if (hit) {
+        return name;
+      }
     }
   }
   return wanted;

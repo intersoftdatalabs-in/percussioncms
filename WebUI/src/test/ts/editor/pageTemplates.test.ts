@@ -66,6 +66,13 @@ describe("pageTemplates", () => {
       "Corporate_Investments",
     );
     expect(matchSiteDbName("0-9-301", sites)).toBe("Enterprise_Investments");
+    // Exact matches beat folded matches regardless of catalog order.
+    expect(
+      matchSiteDbName("Corporate Investors", [
+        { id: "1", name: "Corporate_Investors" },
+        { id: "2", name: "Corporate Investors" },
+      ]),
+    ).toBe("Corporate Investors");
     // Unmatched candidates return unchanged; blanks stay blank.
     expect(matchSiteDbName("Nowhere", sites)).toBe("Nowhere");
     expect(matchSiteDbName("  ", sites)).toBe("");
