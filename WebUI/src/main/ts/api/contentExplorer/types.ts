@@ -389,6 +389,19 @@ export interface PSSearchCriteria {
   searchFields?: Record<string, string>;
   folderPath?: string;
   /**
+   * Optional inclusive lower bound (ISO `yyyy-MM-dd`) for `sys_contentcreateddate`
+   * (#9917). Server maps typed ranges to Lucene range criteria.
+   */
+  createdFrom?: string;
+  /** Optional inclusive upper bound (ISO `yyyy-MM-dd`) for `sys_contentcreateddate`. */
+  createdTo?: string;
+  /**
+   * Optional inclusive lower bound (ISO `yyyy-MM-dd`) for `sys_contentlastmodifieddate`.
+   */
+  modifiedFrom?: string;
+  /** Optional inclusive upper bound (ISO `yyyy-MM-dd`) for `sys_contentlastmodifieddate`. */
+  modifiedTo?: string;
+  /**
    * Client-only hint — not present on the Java DTO. Stripped by
    * {@code normalizeSearchCriteria} before POST (do not send on the wire).
    */

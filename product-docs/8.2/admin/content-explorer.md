@@ -1629,12 +1629,23 @@ When the panel is open you can:
    disabled with the same Developer Views tooltip); use **Open in Views**
    here to run the view, and Developer → Views to change its URL.
 5. Narrow a free-text search with the **Search filters** fieldset (folder scope,
-   content type, workflow state, author, created date). Drafts stay local until
-   **Search**; a typed folder scope overrides the current folder, a blank scope
-   falls back to it, and blank rows are omitted from the request. The filters
-   post as exact field matches (`sys_contenttypename`, `sys_statename`,
-   `sys_contentcreatedby`, `sys_contentcreateddate`); the free-text query stays
-   a full-text match.
+   content type, workflow state, author, created date range, last modified date
+   range). Drafts stay local until **Search**; a typed folder scope overrides the
+   current folder, a blank scope falls back to it, and blank rows are omitted from
+   the request. **Content type** and **Workflow state** offer catalog-backed
+   suggestions (content-type labels from the design content-type catalog, state
+   names from the workflow states) while still accepting typed free text for a
+   value outside the list. **Created date** and **Last modified** use native
+   **From** / **To** date inputs; the ranges post as typed criteria
+   (`createdFrom`, `createdTo`, `modifiedFrom`, `modifiedTo`) and the server maps
+   them to inclusive range filters on `sys_contentcreateddate` and
+   `sys_contentlastmodifieddate` (a blank side is an open bound). An invalid date
+   or a start after its end is refused with HTTP **400** before any search runs.
+   Content type, workflow state, and author post as exact field matches
+   (`sys_contenttypename`, `sys_statename`, `sys_contentcreatedby`); the free-text
+   query stays a full-text match. **Clear filters** resets every filter draft
+   (all selectors and date bounds) in one click without clearing the query or
+   running a search; it stays disabled while every filter is blank.
 6. Page through large result sets with **Previous** / **Next** under the rows.
    The indicator names the visible page (and the page count when the server
    reports a total, plus the total result count). Turning a page re-issues the
@@ -1644,11 +1655,15 @@ When the panel is open you can:
    free-text run). Name the search (no spaces or wildcards, up to 128
    characters) and optionally give it a display name. Saving posts
    `POST /services/searches` as a StandardSearch: the free-text query is stored
-   as a title match and the structured filters as exact field rows, so a re-run
-   from the Saved searches list reproduces the filters (folder scope is not
-   stored — a re-run from this panel inherits the current folder). Success names
-   the new row and reloads the picker so it runs from the list; HTTP **400**,
-   **403**, or **409** stays on the dialog and nothing is lost.
+   as a title match, content type, workflow state, and author as exact field
+   rows, and each date range as an inclusive `between` (`from,to`) or one-sided
+   `greaterThanEqual` / `lessThanEqual` row on `sys_contentcreateddate` /
+   `sys_contentlastmodifieddate`, so a re-run from the Saved searches list
+   reproduces the filters and **Edit criteria** reloads the ranges into the
+   From / To inputs (folder scope is not stored — a re-run from this panel
+   inherits the current folder). Success names the new row and reloads the
+   picker so it runs from the list; HTTP **400**, **403**, or **409** stays on
+   the dialog and nothing is lost.
 
 Result sort and page-size controls sit above the rows: **Sort by** (**Title** /
 **Type**, or **Default order** for the natural result order), **Sort direction**

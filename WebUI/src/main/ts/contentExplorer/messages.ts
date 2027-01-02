@@ -907,6 +907,13 @@ export const EXPLORER_MSG = {
   SEARCH_FILTER_WORKFLOW_STATE: "perc.ui.explorer@Workflow state",
   SEARCH_FILTER_AUTHOR: "perc.ui.explorer@Author",
   SEARCH_FILTER_CREATED_DATE: "perc.ui.explorer@Created date",
+  SEARCH_FILTER_MODIFIED_DATE: "perc.ui.explorer@Last modified",
+  // Date-range bound labels and Clear filters button (#9917). Reuse existing
+  // TMX TUs (all 21 non-en ship locales + en-us + lou) instead of adding new
+  // keys, so no catalog changes are needed.
+  SEARCH_FILTER_FROM: "perc.ui.admin.auditlog@From",
+  SEARCH_FILTER_TO: "perc.ui.admin.auditlog@To",
+  SEARCH_FILTER_CLEAR: "perc.ui.admin.configcatalog@Clear filters",
   // Save-as-saved-search (#8112). Stores the ad-hoc criteria as a
   // StandardSearch via POST /services/searches; the picker catalog reloads
   // so the new row runs from the list.

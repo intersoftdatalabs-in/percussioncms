@@ -127,15 +127,8 @@ public class PSSearchService implements IPSSearchService {
       var searchHandler = new PSSearchHandler();
       var searchParams = new PSWSSearchParams();
 
-      var searchFields = criteria.getSearchFields();
-      if (searchFields != null && !searchFields.isEmpty()) {
-        var wsSearchFields =
-            searchFields.entrySet().stream()
-                .map(
-                    entry ->
-                        new PSWSSearchField(
-                            entry.getKey(), "=", entry.getValue(), PSWSSearchField.CONN_ATTR_AND))
-                .collect(Collectors.toList());
+      var wsSearchFields = PSSearchDateRangeCriteria.buildWsSearchFields(criteria);
+      if (!wsSearchFields.isEmpty()) {
         searchParams.setSearchFields(wsSearchFields);
       }
       var folderPath = PSSearchFolderScope.forSearch(criteria.getFolderPath());
@@ -232,15 +225,8 @@ public class PSSearchService implements IPSSearchService {
       var searchHandler = new PSSearchHandler();
       var searchParams = new PSWSSearchParams();
 
-      var searchFields = criteria.getSearchFields();
-      if (searchFields != null && !searchFields.isEmpty()) {
-        var wsSearchFields =
-            searchFields.entrySet().stream()
-                .map(
-                    entry ->
-                        new PSWSSearchField(
-                            entry.getKey(), "=", entry.getValue(), PSWSSearchField.CONN_ATTR_AND))
-                .collect(Collectors.toList());
+      var wsSearchFields = PSSearchDateRangeCriteria.buildWsSearchFields(criteria);
+      if (!wsSearchFields.isEmpty()) {
         searchParams.setSearchFields(wsSearchFields);
       }
 
@@ -485,6 +471,7 @@ public class PSSearchService implements IPSSearchService {
 
   @Override
   public PSSearchCriteria validateSearchCriteria(PSSearchCriteria criteria) {
+    PSSearchDateRangeCriteria.validateDateRangeCriteria(criteria);
     SecureStringUtils.DatabaseType type = null;
     if (systemService.isMySQL()) {
       type = SecureStringUtils.DatabaseType.MYSQL;
