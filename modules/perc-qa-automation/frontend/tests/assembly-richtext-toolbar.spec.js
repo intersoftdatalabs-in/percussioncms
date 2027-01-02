@@ -1346,4 +1346,140 @@ test.describe("assembly host rich-text toolbar", () => {
       assertQuiet(blocked, consoleErrors);
     },
   );
+
+  test(
+    "table merge, split, and caption persist through Save (#9874)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      const { body } = await openToolbar(page);
+
+      const rowLength = (rowIndex) =>
+        body.evaluate(
+          (el, index) => el.querySelectorAll("table tr")[index]?.children.length ?? 0,
+          rowIndex,
+        );
+      const selectRowCells = (rowIndex, firstChild, lastChild) =>
+        body.evaluate(
+          (el, spec) => {
+            const row = el.querySelectorAll("table tr")[spec.rowIndex];
+            const startCell = row.children[spec.firstChild];
+            const endCell = row.children[spec.lastChild];
+            const range = el.ownerDocument.createRange();
+            range.setStart(startCell.firstChild, 0);
+            const endNode = endCell.lastChild;
+            range.setEnd(endNode, (endNode.textContent || "").length);
+            const selection = el.ownerDocument.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+          },
+          { rowIndex, firstChild, lastChild },
+        );
+
+      // Merge/split/caption stay disabled until the caret sits in a table.
+      await expect(
+        page.locator('[data-testid="assembly-rich-table-merge"]'),
+      ).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="assembly-rich-table-split"]'),
+      ).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="assembly-rich-table-caption"]'),
+      ).toBeDisabled();
+
+      await page.locator('[data-testid="assembly-rich-table-insert"]').click();
+      await expect.poll(() => rowLength(1)).toBe(3);
+      await expect(
+        page.locator('[data-testid="assembly-rich-table-merge"]'),
+      ).toBeEnabled();
+
+      // Select the first two body cells and merge them.
+      await selectRowCells(1, 0, 1);
+      await page.locator('[data-testid="assembly-rich-table-merge"]').click();
+      await expect.poll(() => rowLength(1)).toBe(2);
+      await expect
+        .poll(async () =>
+          body.evaluate((el) =>
+            el
+              .querySelectorAll("table tr")[1]
+              .children[0].getAttribute("colspan"),
+          ),
+        )
+        .toBe("2");
+
+      // The merge parks the caret in the merged cell: Split restores the grid.
+      await page.locator('[data-testid="assembly-rich-table-split"]').click();
+      await expect.poll(() => rowLength(1)).toBe(3);
+
+      // Merge the first two header cells so a merged span persists, then set
+      // the caption through the caption dialog.
+      await selectRowCells(0, 0, 1);
+      await page.locator('[data-testid="assembly-rich-table-merge"]').click();
+      await expect.poll(() => rowLength(0)).toBe(2);
+      await page.locator('[data-testid="assembly-rich-table-caption"]').click();
+      const captionInput = page.locator(
+        '[data-testid="assembly-rich-table-caption-input"]',
+      );
+      await expect(captionInput).toBeVisible();
+      await captionInput.fill("Quarterly results");
+      await page
+        .locator('[data-testid="assembly-rich-table-caption-apply"]')
+        .click();
+      await expect
+        .poll(async () =>
+          body.evaluate(
+            (el) => el.querySelector("table caption")?.textContent ?? "",
+          ),
+        )
+        .toBe("Quarterly results");
+
+      // C5 Live Proof (#9874): capture the passing surface with the merged
+      // header cell and caption in the region. Committed copy:
+      // docs/ai-generated/proofs/issue-9874-richtext-table-merge.png
+      await page.screenshot({
+        path: "test-results/live-proof-9874-richtext-table-merge.png",
+        fullPage: true,
+      });
+
+      expect(puts, "table edits without Save must not write").toEqual([]);
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(
+        /saved/i,
+        { timeout: 10_000 },
+      );
+      // PUT bodies are JSON, so attribute quotes arrive backslash-escaped.
+      const savedHtml = puts.join("\n").replace(/\\"/g, '"');
+      expect(savedHtml).toContain('colspan="2"');
+      expect(savedHtml).toContain("<caption>Quarterly results</caption>");
+
+      // Reload keeps the merged header cell and the caption.
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const reloadedBody = reloaded.locator(
+        '[data-testid="assembly-inline-field-description"]',
+      );
+      await expect
+        .poll(async () =>
+          reloadedBody.evaluate(
+            (el) => el.querySelector("table caption")?.textContent ?? "",
+          ),
+        )
+        .toBe("Quarterly results");
+      await expect
+        .poll(async () =>
+          reloadedBody.evaluate((el) =>
+            el
+              .querySelectorAll("table tr")[0]
+              .children[0].getAttribute("colspan"),
+          ),
+        )
+        .toBe("2");
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
 });

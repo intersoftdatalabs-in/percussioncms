@@ -22,7 +22,8 @@
  * strikethrough, subscript, superscript, bullet/numbered lists, links,
  * clear formatting, block formats, horizontal rules, plain table
  * insert/row/column editing — #9845 — plus text alignment, block/list
- * indent-outdent, inline code, and code blocks, #9914) and
+ * indent-outdent, inline code, and code blocks (#9914), span-aware cell
+ * merge/split, and captions (#9874)) and
  * sanitizes the resulting markup with the same unsafe-HTML contract as the
  * React Content Editor (script/style removed, inline event handlers removed,
  * {@code javascript:} URLs rejected). Numeric node-type constants are used
@@ -2996,6 +2997,464 @@ export function deleteRichTable(target: HTMLElement): boolean {
   sanitizeRichDom(target);
   caretAtRegionEnd(target);
   return true;
+}
+
+/**
+ * Inline table merge/split and caption parity (#9874, parent #8960): the
+ * colspan/rowspan-aware plain-DOM transforms behind {@code table-merge-cells},
+ * {@code table-split-cell}, and {@code table-caption}, mirroring the Content
+ * Editor TipTap table surface ({@code tiptapTableCaption.ts} /
+ * {@code TipTapToolbar.tsx}). The inline table from #9845 is a plain grid;
+ * these commands read a span-aware logical grid (own direct-child rows/cells
+ * only, so nested tables keep their own structure), mutate the DOM directly,
+ * and finish with {@link sanitizeRichDom} like every sibling command. Like
+ * the #9845 edits, each acts on the innermost table owning the selection and
+ * refuses ({@code false}) untouched outside a table or on a no-op shape.
+ */
+
+/**
+ * HTML's ceilings for table cell spans: browsers clamp {@code colspan} to
+ * 1000 and {@code rowspan} to 65534 when parsing, so the grid must use the
+ * clamped value (a hand-written {@code colspan="99999"} must not allocate a
+ * 99999-column occupancy set or expand into 99999 split cells).
+ */
+const MAX_TABLE_COLSPAN = 1000;
+const MAX_TABLE_ROWSPAN = 65534;
+
+/**
+ * Parsed span attribute: null when absent/blank/unparseable. Raw integer
+ * kept as-is (negative included) so callers can tell HTML's special
+ * {@code rowspan="0"} (span to end of row group) from invalid negative
+ * values, which browsers treat as an effective span of one.
+ */
+function readTableCellSpan(cell: Element, name: string): number | null {
+  const raw = cell.getAttribute(name);
+  if (raw == null) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  const value = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(value)) {
+    return null;
+  }
+  return Math.trunc(value);
+}
+
+/** One logical grid cell with span-aware coordinates (own table only). */
+interface RichTableGridCell {
+  cell: Element;
+  row: Element;
+  rowIndex: number;
+  colIndex: number;
+  rowSpan: number;
+  colSpan: number;
+}
+
+/** Span-aware logical grid over a table's direct-child rows and cells. */
+interface RichTableGrid {
+  rows: Element[];
+  cells: RichTableGridCell[];
+  /** Cell covering the logical (row, col) slot, or undefined when empty. */
+  at(row: number, col: number): RichTableGridCell | undefined;
+  /** Grid entry for a live cell element, or undefined when not in the table. */
+  find(cell: Element): RichTableGridCell | undefined;
+}
+
+/** Index of the last row in {@code rows} sharing {@code index}'s row group. */
+function rowGroupEndIndex(rows: Element[], index: number): number {
+  const group = rows[index].parentElement;
+  let end = index;
+  while (end + 1 < rows.length && rows[end + 1].parentElement === group) {
+    end += 1;
+  }
+  return end;
+}
+
+/**
+ * Build the span-aware logical grid for {@code table} (direct-child rows and
+ * cells only; nested tables excluded). {@code rowspan="0"} spans to the end
+ * of its row group (HTML spec) and every span clamps to the remaining rows of
+ * its group, so a ragged or hand-authored table still lays out predictably.
+ */
+function buildRichTableGrid(table: Element): RichTableGrid {
+  const rows = ownTableRows(table);
+  const occupied: Array<Set<number>> = rows.map(() => new Set<number>());
+  const cells: RichTableGridCell[] = [];
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex];
+    const groupEnd = rowGroupEndIndex(rows, rowIndex);
+    let colIndex = 0;
+    for (const child of [...row.children]) {
+      if (child.tagName !== "TD" && child.tagName !== "TH") {
+        continue;
+      }
+      const rowSlot = occupied[rowIndex];
+      while (rowSlot.has(colIndex)) {
+        colIndex += 1;
+      }
+      const rawColSpan = readTableCellSpan(child, "colspan");
+      const colSpan =
+        rawColSpan != null && rawColSpan > 1
+          ? Math.min(rawColSpan, MAX_TABLE_COLSPAN)
+          : 1;
+      const rawRowSpan = readTableCellSpan(child, "rowspan");
+      let rowSpan = 1;
+      if (rawRowSpan === 0) {
+        rowSpan = groupEnd - rowIndex + 1;
+      } else if (rawRowSpan != null && rawRowSpan > 1) {
+        rowSpan = Math.min(
+          rawRowSpan,
+          MAX_TABLE_ROWSPAN,
+          groupEnd - rowIndex + 1,
+        );
+      }
+      for (let r = rowIndex; r < rowIndex + rowSpan; r += 1) {
+        const slot = occupied[r];
+        if (slot == null) {
+          continue;
+        }
+        for (let c = colIndex; c < colIndex + colSpan; c += 1) {
+          slot.add(c);
+        }
+      }
+      cells.push({ cell: child, row, rowIndex, colIndex, rowSpan, colSpan });
+      colIndex += colSpan;
+    }
+  }
+  const at = (row: number, col: number): RichTableGridCell | undefined =>
+    cells.find(
+      (entry) =>
+        row >= entry.rowIndex &&
+        row < entry.rowIndex + entry.rowSpan &&
+        col >= entry.colIndex &&
+        col < entry.colIndex + entry.colSpan,
+    );
+  const find = (cell: Element): RichTableGridCell | undefined =>
+    cells.find((entry) => entry.cell === cell);
+  return { rows, cells, at, find };
+}
+
+/** True when the element is a table cell (TD/TH). */
+function isTableCellElement(el: Element): boolean {
+  return el.tagName === "TD" || el.tagName === "TH";
+}
+
+/** True when a cell carries meaningful content (beyond a lone `<br>` filler). */
+function richTableCellHasContent(cell: Element): boolean {
+  if ((cell.textContent ?? "").trim().length > 0) {
+    return true;
+  }
+  return [...cell.querySelectorAll("*")].some((el) => el.tagName !== "BR");
+}
+
+/**
+ * Innermost table owning both selection endpoints, or null when the
+ * selection leaves the region or spans two different tables (merging across
+ * tables is meaningless, so the command refuses).
+ */
+function selectionTableForCells(
+  target: HTMLElement,
+  range: Range,
+): Element | null {
+  const startTable = ancestorTableOf(hostElementOf(range.startContainer));
+  const endTable = ancestorTableOf(hostElementOf(range.endContainer));
+  if (startTable == null || startTable !== endTable) {
+    return null;
+  }
+  return startTable === target || target.contains(startTable) ? startTable : null;
+}
+
+/** Grid cells the selection range meets (collapsed caret included). */
+function selectedGridCells(
+  grid: RichTableGrid,
+  range: Range,
+): RichTableGridCell[] {
+  return grid.cells.filter((entry) => rangeIntersectsNode(range, entry.cell));
+}
+
+/**
+ * Merge the cells the selection spans inside the innermost table (#9874,
+ * parent #8960; {@code table-merge-cells} parity). Span-aware: the selected
+ * cells must tile a complete rectangle in the logical grid of a single row
+ * group, so partial or ragged selections refuse untouched (TipTap's
+ * rectangular merge). The top-left logical cell becomes the merged cell,
+ * carrying the rectangle's {@code colspan}/{@code rowspan}; the other cells'
+ * content moves into it row-major (separated by {@code <br>}) so nothing is
+ * lost, and rows fully emptied by the merge are removed unless another
+ * (non-selected) rowspan still covers them — the anchor's rowspan clamps to
+ * the rows that remain. Refuses ({@code false}, markup untouched) outside a
+ * table, on a single-cell selection, across tables, or when the selection is
+ * not a complete rectangle. The caret lands in the merged cell and the
+ * region is sanitized in place.
+ */
+export function mergeRichTableCells(target: HTMLElement): boolean {
+  const range = captureRichSelection(target);
+  if (range == null) {
+    return false;
+  }
+  const table = selectionTableForCells(target, range);
+  if (table == null) {
+    return false;
+  }
+  const grid = buildRichTableGrid(table);
+  const selected = selectedGridCells(grid, range);
+  if (selected.length < 2) {
+    return false;
+  }
+  const selectedSet = new Set(selected.map((entry) => entry.cell));
+  let minRow = Number.POSITIVE_INFINITY;
+  let maxRow = -1;
+  let minCol = Number.POSITIVE_INFINITY;
+  let maxCol = -1;
+  for (const entry of selected) {
+    minRow = Math.min(minRow, entry.rowIndex);
+    maxRow = Math.max(maxRow, entry.rowIndex + entry.rowSpan - 1);
+    minCol = Math.min(minCol, entry.colIndex);
+    maxCol = Math.max(maxCol, entry.colIndex + entry.colSpan - 1);
+  }
+  // A merged cell cannot represent a rectangle past HTML's span ceilings
+  // (a browser would clamp it on reload); refuse instead of writing a
+  // colspan/rowspan the round-trip would silently change.
+  if (
+    maxCol - minCol + 1 > MAX_TABLE_COLSPAN ||
+    maxRow - minRow + 1 > MAX_TABLE_ROWSPAN
+  ) {
+    return false;
+  }
+  const anchor = grid.at(minRow, minCol);
+  if (anchor == null || !selectedSet.has(anchor.cell)) {
+    return false;
+  }
+  // The rectangle must stay inside one row group (rowspan cannot cross
+  // thead/tbody/tfoot) and every logical slot in it must be one of the
+  // selected cells; a slot owned by a non-selected cell refuses untouched.
+  const anchorGroup = grid.rows[minRow]?.parentElement;
+  for (let row = minRow; row <= maxRow; row += 1) {
+    if (grid.rows[row]?.parentElement !== anchorGroup) {
+      return false;
+    }
+    for (let col = minCol; col <= maxCol; col += 1) {
+      const slot = grid.at(row, col);
+      if (slot == null || !selectedSet.has(slot.cell)) {
+        return false;
+      }
+    }
+  }
+  const doc = target.ownerDocument;
+  const others = selected
+    .filter((entry) => entry !== anchor)
+    .sort((a, b) => a.rowIndex - b.rowIndex || a.colIndex - b.colIndex);
+  for (const other of others) {
+    if (richTableCellHasContent(other.cell)) {
+      if (richTableCellHasContent(anchor.cell)) {
+        anchor.cell.appendChild(doc.createElement("br"));
+      }
+      while (other.cell.firstChild != null) {
+        anchor.cell.appendChild(other.cell.firstChild);
+      }
+    }
+    other.cell.remove();
+  }
+  const colSpan = maxCol - minCol + 1;
+  const desiredRowSpan = maxRow - minRow + 1;
+  if (colSpan > 1) {
+    anchor.cell.setAttribute("colspan", String(colSpan));
+  } else {
+    anchor.cell.removeAttribute("colspan");
+  }
+  // Empty rows inside the rectangle collapse into the merge; a row another
+  // (non-selected) rowspan still reaches into stays as an empty row so that
+  // span keeps its height. The anchor shrinks by the removed rows.
+  let removedRows = 0;
+  for (let row = minRow; row <= maxRow; row += 1) {
+    const rowEl = grid.rows[row];
+    if (rowEl === anchor.row || rowEl.parentNode == null) {
+      continue;
+    }
+    if ([...rowEl.children].some(isTableCellElement)) {
+      continue;
+    }
+    const rowStillSpanned = grid.cells.some(
+      (entry) =>
+        !selectedSet.has(entry.cell) &&
+        entry.rowIndex < row &&
+        row < entry.rowIndex + entry.rowSpan,
+    );
+    if (rowStillSpanned) {
+      continue;
+    }
+    rowEl.remove();
+    removedRows += 1;
+  }
+  const rowSpan = Math.max(1, desiredRowSpan - removedRows);
+  if (rowSpan > 1) {
+    anchor.cell.setAttribute("rowspan", String(rowSpan));
+  } else {
+    anchor.cell.removeAttribute("rowspan");
+  }
+  sanitizeRichDom(target);
+  placeCaretInCell(target, anchor.cell);
+  return true;
+}
+
+/**
+ * Split the caret's spanned cell back into single grid cells (#9874, parent
+ * #8960; {@code table-split-cell} parity). Span-aware: the anchor keeps its
+ * content with the span attributes removed, the same row gains empty sibling
+ * cells to its right (mirroring the anchor's tag and {@code scope}), and
+ * each row the anchor spanned gains the split cells at their logical column
+ * position — before the row's next logical cell, or at the row end — so
+ * existing rowspans from above keep their alignment. The logical table width
+ * is unchanged, so {@code <colgroup>} definitions stay in sync. Refuses
+ * ({@code false}, markup untouched) outside a table or when the caret cell
+ * does not span. Always sanitizes the region.
+ */
+export function splitRichTableCell(target: HTMLElement): boolean {
+  const context = caretTableContext(target);
+  if (context == null) {
+    return false;
+  }
+  const grid = buildRichTableGrid(context.table);
+  const anchor = grid.find(context.cell);
+  if (anchor == null) {
+    return false;
+  }
+  // Normalize explicit span attributes even when their effective span is
+  // one (rowspan="0" in a group's last row, rowspan>1 in a one-row group):
+  // the #9845 structural-edit guard still sees the raw attribute as a
+  // merged cell, so Split is the path that clears it.
+  const rawColSpan = readTableCellSpan(anchor.cell, "colspan");
+  const rawRowSpan = readTableCellSpan(anchor.cell, "rowspan");
+  const declaredColSpan = rawColSpan != null && rawColSpan > 1;
+  const declaredRowSpan =
+    rawRowSpan === 0 || (rawRowSpan != null && rawRowSpan > 1);
+  if (!declaredColSpan && !declaredRowSpan) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const buildCell = (): Element => cloneRichTableCell(doc, anchor.cell);
+  if (anchor.colSpan > 1) {
+    let reference: Element = anchor.cell;
+    for (let col = 1; col < anchor.colSpan; col += 1) {
+      const sibling = buildCell();
+      reference.parentNode?.insertBefore(sibling, reference.nextSibling);
+      reference = sibling;
+    }
+  }
+  for (
+    let rowIndex = anchor.rowIndex + 1;
+    rowIndex < anchor.rowIndex + anchor.rowSpan;
+    rowIndex += 1
+  ) {
+    const row = grid.rows[rowIndex];
+    if (row == null) {
+      continue;
+    }
+    const following = grid.cells
+      .filter((entry) => entry.row === row && entry.colIndex >= anchor.colIndex + anchor.colSpan)
+      .sort((a, b) => a.colIndex - b.colIndex)[0];
+    const reference: Node | null = following != null ? following.cell : null;
+    for (let col = 0; col < anchor.colSpan; col += 1) {
+      const cell = buildCell();
+      if (reference != null) {
+        row.insertBefore(cell, reference);
+      } else {
+        row.appendChild(cell);
+      }
+    }
+  }
+  anchor.cell.removeAttribute("colspan");
+  anchor.cell.removeAttribute("rowspan");
+  sanitizeRichDom(target);
+  return true;
+}
+
+/** Direct {@code <caption>} child of {@code table}, or null. */
+function directTableCaption(table: Element): Element | null {
+  for (const child of [...table.children]) {
+    if (child.tagName === "CAPTION") {
+      return child;
+    }
+  }
+  return null;
+}
+
+/**
+ * Innermost table the selection's start endpoint belongs to, including
+ * anchors outside a cell (a caption, a row/tbody boundary, the table
+ * element itself). The caption commands resolve the table this way so a
+ * caret inside an existing {@code <caption>} — where {@code inTable} is
+ * true but {@link caretTableContext} finds no TD/TR — still edits or
+ * removes that caption instead of silently failing.
+ */
+function selectionCaptionTable(target: HTMLElement): Element | null {
+  const range = captureRichSelection(target);
+  if (range == null) {
+    return null;
+  }
+  const table = ancestorTableOf(hostElementOf(range.startContainer));
+  if (table == null) {
+    return null;
+  }
+  return table === target || target.contains(table) ? table : null;
+}
+
+/**
+ * Set, replace, or remove the caption of the innermost table owning the
+ * caret (#9874, parent #8960; {@code table-caption} parity). The caption is a
+ * plain-text direct {@code <caption>} child placed first in the table (valid
+ * HTML, ahead of any {@code <colgroup>}/{@code <tbody>}), so it round-trips
+ * through save/reload and survives {@link sanitizeRichDom}; an empty value
+ * removes the caption (link/caption empty-removes contract). Refuses
+ * ({@code false}, markup untouched) outside a table, when removing a caption
+ * the table does not have, or when the value is unchanged.
+ */
+export function setRichTableCaption(
+  target: HTMLElement,
+  caption: string,
+): boolean {
+  const table = selectionCaptionTable(target);
+  if (table == null) {
+    return false;
+  }
+  const existing = directTableCaption(table);
+  const next = (caption ?? "").trim();
+  if (next.length === 0) {
+    if (existing == null) {
+      return false;
+    }
+    existing.remove();
+    sanitizeRichDom(target);
+    return true;
+  }
+  if (existing != null) {
+    if ((existing.textContent ?? "") === next) {
+      return false;
+    }
+    existing.textContent = next;
+  } else {
+    const captionEl = target.ownerDocument.createElement("caption");
+    captionEl.textContent = next;
+    table.insertBefore(captionEl, table.firstChild);
+  }
+  sanitizeRichDom(target);
+  return true;
+}
+
+/**
+ * Caption text of the innermost table owning the caret: the empty string
+ * when the table has no caption, or {@code null} when no caret sits in a
+ * table (a caret inside the caption itself resolves its table).
+ */
+export function richTableCaption(target: HTMLElement): string | null {
+  const table = selectionCaptionTable(target);
+  if (table == null) {
+    return null;
+  }
+  return directTableCaption(table)?.textContent ?? "";
 }
 
 /**

@@ -1015,4 +1015,132 @@ describe("RichTextToolbar", () => {
     expect(second.innerHTML).toBe("<p>Reloaded body</p>");
     expect(first.innerHTML).toContain("<strong>");
   });
+
+  /** Select from the start of a cell's text to the end of another's. */
+  function selectAcrossCells(target: HTMLElement, startCell: Element, endCell: Element): void {
+    const range = target.ownerDocument.createRange();
+    range.setStart(startCell.firstChild as Text, 0);
+    const endText = endCell.lastChild as Text;
+    range.setEnd(endText, (endText.textContent ?? "").length);
+    const selection = target.ownerDocument.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+
+  it("merges and splits table cells and applies a caption (#9874)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("assembly-rich-table-insert"));
+    const rowCells = () => target.querySelectorAll("table tr")[1].children;
+    expect(rowCells()).toHaveLength(3);
+    const merge = screen.getByTestId("assembly-rich-table-merge") as HTMLButtonElement;
+    const split = screen.getByTestId("assembly-rich-table-split") as HTMLButtonElement;
+    const caption = screen.getByTestId(
+      "assembly-rich-table-caption",
+    ) as HTMLButtonElement;
+    // Insert parks the caret in the first body cell: the new controls arm.
+    expect(merge.disabled).toBe(false);
+    expect(split.disabled).toBe(false);
+    expect(caption.disabled).toBe(false);
+    expect(caption.getAttribute("aria-expanded")).toBe("false");
+
+    selectAcrossCells(target, rowCells()[0], rowCells()[1]);
+    fireEvent.click(merge);
+    expect(rowCells()).toHaveLength(2);
+    expect(rowCells()[0].getAttribute("colspan")).toBe("2");
+
+    // The merge parked the caret in the merged cell: Split reverses it.
+    fireEvent.click(split);
+    expect(rowCells()).toHaveLength(3);
+    expect(rowCells()[0].getAttribute("colspan")).toBeNull();
+
+    fireEvent.click(caption);
+    expect(caption.getAttribute("aria-expanded")).toBe("true");
+    const dialog = screen.getByTestId("assembly-rich-table-caption-dialog");
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(caption.getAttribute("aria-controls")).toBe(dialog.getAttribute("id"));
+    const input = screen.getByTestId(
+      "assembly-rich-table-caption-input",
+    ) as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: "Quarterly results" } });
+    fireEvent.click(screen.getByTestId("assembly-rich-table-caption-apply"));
+    expect(target.querySelector("caption")?.textContent).toBe("Quarterly results");
+    expect(screen.queryByTestId("assembly-rich-table-caption-dialog")).toBeNull();
+    expect(caption.getAttribute("aria-expanded")).toBe("false");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    document.getSelection()?.removeAllRanges();
+  });
+
+  it("prefills the caption dialog and closes on Escape back to the button (#9874)", () => {
+    const target = makeTarget(
+      "<table><caption>Existing caption</caption><tbody>" +
+        "<tr><th scope=\"col\">H</th></tr><tr><td>a1</td></tr>" +
+        "</tbody></table>",
+    );
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    const cell = target.querySelectorAll("td")[0];
+    const range = target.ownerDocument.createRange();
+    range.setStart(cell.firstChild as Text, 0);
+    range.collapse(true);
+    const selection = target.ownerDocument.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    const caption = screen.getByTestId("assembly-rich-table-caption");
+    fireEvent.click(caption);
+    const input = screen.getByTestId(
+      "assembly-rich-table-caption-input",
+    ) as HTMLInputElement;
+    expect(input.value).toBe("Existing caption");
+    // The empty-value hint shows only for a table that already has a caption.
+    expect(
+      screen.getByTestId("assembly-rich-table-caption-dialog").textContent,
+    ).toContain("Leave the caption empty to remove it.");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByTestId("assembly-rich-table-caption-dialog")).toBeNull();
+    expect(document.activeElement).toBe(caption);
+    document.getSelection()?.removeAllRanges();
+  });
+
+  it("keeps the single Tab stop on the roving toolbar while a table is armed (#9874)", () => {
+    const target = makeTarget(
+      "<table><tbody><tr><td>a1</td><td>a2</td></tr></tbody></table>",
+    );
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    const cell = target.querySelectorAll("td")[0];
+    const range = target.ownerDocument.createRange();
+    range.setStart(cell.firstChild as Text, 0);
+    range.collapse(true);
+    const selection = target.ownerDocument.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    // In-table controls join the travel order between delete-table and the
+    // Percussion insert group (#9846/#9874 union after rebase onto main).
+    const del = screen.getByTestId("assembly-rich-table-delete");
+    del.focus();
+    fireEvent.keyDown(del, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-table-merge"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-table-split"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(
+      screen.getByTestId("assembly-rich-table-caption"),
+    );
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-insert-html"));
+    // Exactly one roving Tab stop across the toolbar buttons.
+    const stops = [...document.querySelectorAll('[data-testid="assembly-rich-toolbar"] button')]
+      .filter((el) => (el as HTMLButtonElement).tabIndex === 0);
+    expect(stops).toHaveLength(1);
+    document.getSelection()?.removeAllRanges();
+  });
 });

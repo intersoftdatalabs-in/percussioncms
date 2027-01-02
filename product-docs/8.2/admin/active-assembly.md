@@ -543,6 +543,9 @@ appears for that region:
 | Insert table | Inserts a 3×3 table at the cursor — a header row plus two body rows — and leaves the cursor in the first body cell |
 | Add row, Delete row, Add column, Delete column | Grows or shrinks the table the cursor is in; enabled only while the cursor is inside a table. Deleting the last row or column removes the whole table |
 | Delete table | Removes the table the cursor is in; enabled only while the cursor is inside a table |
+| Merge cells | Merges the selected cells of the table the cursor is in into one cell (the selection must form a complete rectangle in the table grid); enabled only while the cursor is inside a table. The merged cell spans the combined rows and columns and keeps the combined cell text |
+| Split cell | Splits the spanned cell at the cursor back into single cells — the original cell keeps the text and the split cells are added beside and below it; enabled only while the cursor is inside a table. Deleting or adding rows/columns is disabled while a table holds merged cells — split them first |
+| Table caption | Opens a caption editor for the table the cursor is in; **Apply caption** (or Enter) stores the caption above the table, and leaving the caption empty removes it. Enabled only while the cursor is inside a table |
 | Link | Applies the typed address; only `http`, `https`, `mailto`, or a site path is accepted — anything else shows **That link address cannot be used** |
 | Browse managed link | Opens the content picker; picking a managed page or asset links the current selection to it (with its dependent-id reference) without leaving the editor |
 | Insert image | Opens the content picker; picking a managed image inserts it at the cursor/selection with its alt text and dependent-id reference |

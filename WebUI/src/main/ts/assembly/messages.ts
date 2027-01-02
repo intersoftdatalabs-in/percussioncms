@@ -180,6 +180,21 @@ export const ASSEMBLY_MSG = {
    */
   RICH_INDENT: "perc.ui.assembly@Indent",
   RICH_OUTDENT: "perc.ui.assembly@Outdent",
+  /**
+   * Inline table merge/split and caption parity (#9874, parent #8960):
+   * colspan/rowspan-aware merge and split of the selected/caret cells plus
+   * the plain-text caption editor (Content Editor TipTap
+   * table-merge-cells/split-cell/caption parity). Full 21-locale segments
+   * ship in CmsUi.tmx.
+   */
+  RICH_TABLE_MERGE: "perc.ui.assembly@Merge cells",
+  RICH_TABLE_SPLIT: "perc.ui.assembly@Split cell",
+  RICH_TABLE_CAPTION: "perc.ui.assembly@Table caption",
+  RICH_TABLE_CAPTION_TEXT: "perc.ui.assembly@Caption text",
+  RICH_TABLE_CAPTION_APPLY: "perc.ui.assembly@Apply caption",
+  RICH_TABLE_CAPTION_CLOSE: "perc.ui.assembly@Close caption editor",
+  RICH_TABLE_CAPTION_EMPTY_HINT:
+    "perc.ui.assembly@Leave the caption empty to remove it.",
   COMPARE_TITLE: "perc.ui.assembly@Compare revisions",
   COMPARE_TAB_FIELDS: "perc.ui.assembly@Fields",
   COMPARE_TAB_SLOTS: "perc.ui.assembly@Slots",
