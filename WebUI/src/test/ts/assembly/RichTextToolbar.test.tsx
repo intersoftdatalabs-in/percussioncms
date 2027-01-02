@@ -1183,4 +1183,55 @@ describe("RichTextToolbar", () => {
     expect(document.activeElement).toBe(button);
     selection?.removeAllRanges();
   });
+
+  it("applies the inspector from a region with a lone link and no selection (#9823)", () => {
+    const target = makeTarget('<p><a href="https://example.com">the site</a></p>');
+    document.getSelection()?.removeAllRanges();
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const button = screen.getByTestId(
+      "assembly-rich-attr-inspector",
+    ) as HTMLButtonElement;
+    // The lone link is the whole-region fallback, so the button is enabled.
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-title"), {
+      target: { value: "Only link" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(target.querySelector("a")?.getAttribute("title")).toBe("Only link");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    expect(screen.queryByTestId("assembly-rich-attr-dialog")).toBeNull();
+  });
+
+  it("keeps a decorative empty alt when only image dimensions change (#9823)", () => {
+    const target = makeTarget('<p><img src="/spacer.gif" alt=""></p>');
+    const img = target.querySelector("img") as HTMLElement;
+    const range = document.createRange();
+    range.selectNode(img);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    fireEvent(document, new Event("selectionchange"));
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-inspector"));
+    expect(
+      (screen.getByTestId("assembly-rich-attr-alt") as HTMLInputElement).value,
+    ).toBe("");
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-width"), {
+      target: { value: "48" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(img.getAttribute("width")).toBe("48");
+    expect(img.hasAttribute("alt")).toBe(true);
+    expect(img.getAttribute("alt")).toBe("");
+    selection?.removeAllRanges();
+  });
 });

@@ -46,6 +46,7 @@ import {
   richInlineState,
   sanitizeRichDom,
   sanitizeRichHtml,
+  selectLoneRichAttributeElement,
   setRichBlockFormat,
   setRichImageAlt,
   setRichImageDimension,
@@ -2544,8 +2545,12 @@ describe("richTextCommands", () => {
       selectContents(img);
       expect(setRichImageAlt(el, "Site logo")).toBe(true);
       expect(img.getAttribute("alt")).toBe("Site logo");
+      // An empty alt stores alt="" (decorative) instead of removing the
+      // attribute — missing alt and empty alt are not equivalent (Codex P2).
       expect(setRichImageAlt(el, "")).toBe(true);
-      expect(img.hasAttribute("alt")).toBe(false);
+      expect(img.hasAttribute("alt")).toBe(true);
+      expect(img.getAttribute("alt")).toBe("");
+      expect(setRichImageAlt(el, "")).toBe(false);
       expect(setRichImageTitle(el, "The company logo")).toBe(true);
       expect(img.getAttribute("title")).toBe("The company logo");
       expect(setRichImageTitle(el, "The company logo")).toBe(false);
@@ -2659,6 +2664,60 @@ describe("richTextCommands", () => {
       expect(richInlineState(el).attributes).toBe("none");
       clearSelection();
       el.remove();
+    });
+
+    it("keeps a decorative empty alt when other image attributes change (Codex round-1 P2)", () => {
+      const el = region('<p><img src="/spacer.gif" alt="" width="10"></p>');
+      const img = el.querySelector("img") as HTMLElement;
+      selectContents(img);
+      expect(setRichImageDimension(el, "width", "20")).toBe(true);
+      expect(setRichImageTitle(el, "Spacer")).toBe(true);
+      expect(setRichImageAlt(el, "")).toBe(false);
+      expect(img.hasAttribute("alt")).toBe(true);
+      expect(img.getAttribute("alt")).toBe("");
+      expect(img.getAttribute("width")).toBe("20");
+      clearSelection();
+      el.remove();
+    });
+
+    it("edits the image when a linked image node is selected (Codex round-1 P2)", () => {
+      const el = region(
+        '<p><a href="https://example.com"><img src="/logo.png" alt="Logo"></a></p>',
+      );
+      const img = el.querySelector("img") as HTMLElement;
+      clearSelection();
+      // Select the image node itself: its parent is the anchor, so the
+      // selection start host is the link — the image must still win.
+      const range = document.createRange();
+      range.selectNode(img);
+      const selection = document.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(richAttributeState(el).kind).toBe("image");
+      expect(richInlineState(el).attributes).toBe("image");
+      expect(setRichImageAlt(el, "New alt")).toBe(true);
+      expect(img.getAttribute("alt")).toBe("New alt");
+      expect(el.querySelector("a")?.hasAttribute("title")).toBe(false);
+      expect(setRichLinkTitle(el, "Link title")).toBe(false);
+      clearSelection();
+      el.remove();
+    });
+
+    it("materializes a selection on the lone element for the no-selection fallback (Codex round-1 P2)", () => {
+      const el = region('<p><a href="/x">only link</a></p>');
+      clearSelection();
+      expect(selectLoneRichAttributeElement(el)).toBe(true);
+      expect(richAttributeState(el).kind).toBe("link");
+      expect(setRichLinkTitle(el, "Selected")).toBe(true);
+      expect(el.querySelector("a")?.getAttribute("title")).toBe("Selected");
+      clearSelection();
+      el.remove();
+
+      const mixed = region('<p><a href="/x">link</a> <img src="/logo.png"></p>');
+      clearSelection();
+      expect(selectLoneRichAttributeElement(mixed)).toBe(false);
+      expect(document.getSelection()?.rangeCount ?? 0).toBe(0);
+      mixed.remove();
     });
 
     it("resolves a lone link or image with no selection, and refuses ambiguity", () => {

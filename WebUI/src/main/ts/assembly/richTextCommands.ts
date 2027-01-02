@@ -3167,8 +3167,10 @@ export function richInlineState(target: HTMLElement): RichInlineState {
  * {@link sanitizeRichDom} like its sibling commands, and replays the
  * recorded selection endpoints around the mutation (mirroring
  * {@link removeRichLink}) so the caret stays with its text and the next
- * command targets the same element. An empty value clears the attribute; an
- * unchanged value refuses ({@code false}) and leaves the markup untouched.
+ * command targets the same element. An empty value clears the attribute
+ * (image {@code alt} stores {@code alt=""} — decorative-image semantics —
+ * instead of removing it); an unchanged value refuses ({@code false}) and
+ * leaves the markup untouched.
  */
 
 /** Kind of element the attribute inspector edits at the selection (#9823). */
@@ -3247,25 +3249,64 @@ function attributeKindOf(el: Element | null): RichAttributeKind {
   return el.tagName === "IMG" ? "image" : "none";
 }
 
+/** The region's single link or image, or null when none/ambiguous (#9823). */
+function loneAttributeElement(target: HTMLElement): Element | null {
+  const candidates = [
+    ...target.querySelectorAll("a"),
+    ...target.querySelectorAll("img"),
+  ];
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+/**
+ * The image a non-collapsed range selects as a single node
+ * ({@code Range.selectNode(img)} — the way the toolbar and Playwright pick an
+ * image, which carries no caret), or null. Resolved before the ancestor walk
+ * so an image wrapped in a link edits the image, not its enclosing anchor
+ * (Codex round-1 P2, #9823).
+ */
+function explicitlySelectedImage(
+  target: HTMLElement,
+  range: Range,
+): Element | null {
+  for (const img of target.querySelectorAll("img")) {
+    const parent = img.parentNode;
+    if (parent == null || range.startContainer !== parent) {
+      continue;
+    }
+    if (range.endContainer !== parent) {
+      continue;
+    }
+    const index = [...parent.childNodes].indexOf(img);
+    if (range.startOffset === index && range.endOffset === index + 1) {
+      return img;
+    }
+  }
+  return null;
+}
+
 /**
  * The link or image element the current selection addresses, or null when
  * the selection addresses neither. Resolution order (realm-safe tag checks):
- * (1) the nearest anchor or image ancestor of the selection start host
- * inside the region — a caret or selection starting in link text edits that
- * link; (2) for a non-collapsed selection outside that ancestor chain, the
- * single image the range meets (an image is selected by covering it);
- * (3) the single anchor the range meets. Ambiguous selections (several
+ * (1) the image a non-collapsed range selects as a single node — a linked
+ * image edits the image, not its enclosing anchor; (2) the nearest anchor or
+ * image ancestor of the selection start host inside the region — a caret or
+ * selection starting in link text edits that link; (3) for a non-collapsed
+ * selection outside that ancestor chain, the single image the range meets;
+ * (4) the single anchor the range meets. Ambiguous selections (several
  * anchors/images, or a region carrying more than one candidate when there is
  * no selection) resolve to null so the inspector stays disabled.
  */
 function selectedAttributeElement(target: HTMLElement): Element | null {
   const range = captureRichSelection(target);
   if (range == null) {
-    const candidates = [
-      ...target.querySelectorAll("a"),
-      ...target.querySelectorAll("img"),
-    ];
-    return candidates.length === 1 ? candidates[0] : null;
+    return loneAttributeElement(target);
+  }
+  if (!range.collapsed) {
+    const selectedImage = explicitlySelectedImage(target, range);
+    if (selectedImage != null) {
+      return selectedImage;
+    }
   }
   let el = hostElementOf(range.startContainer);
   while (el != null && el !== target) {
@@ -3287,6 +3328,39 @@ function selectedAttributeElement(target: HTMLElement): Element | null {
     rangeIntersectsNode(range, anchor),
   );
   return anchors.length === 1 ? anchors[0] : null;
+}
+
+/**
+ * Materialize a region selection on the region's lone link or image when the
+ * region has no selection at all (#9823, Codex round-1 P2): the inspector's
+ * no-selection fallback resolves that element, but without a real range the
+ * Apply replay would collapse the caret to the region end and find nothing.
+ * Returns false when the region has no lone candidate (none or ambiguous).
+ */
+export function selectLoneRichAttributeElement(target: HTMLElement): boolean {
+  const el = loneAttributeElement(target);
+  if (el == null) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  let selection: Selection | null = null;
+  try {
+    selection = doc.getSelection();
+  } catch {
+    return false;
+  }
+  if (selection == null) {
+    return false;
+  }
+  try {
+    const range = doc.createRange();
+    range.selectNode(el);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -3364,13 +3438,24 @@ export function setRichLinkTitle(target: HTMLElement, value: string): boolean {
 }
 
 /**
- * Set or clear the {@code alt} text of the image the selection addresses
- * (#9823). The empty value removes the attribute.
+ * Set the {@code alt} text of the image the selection addresses (#9823).
+ * Unlike the other attributes, an empty value stores {@code alt=""}
+ * (decorative-image semantics, so assistive technology ignores the image)
+ * instead of removing the attribute: missing alt and empty alt are not
+ * equivalent (Codex round-1 P2). An unchanged value refuses ({@code false}),
+ * so applying the inspector without touching a decorative {@code alt=""}
+ * leaves it present.
  */
 export function setRichImageAlt(target: HTMLElement, value: string): boolean {
-  return updateSelectedAttributes(target, "IMG", (img) =>
-    writeRichAttribute(img, "alt", value),
-  );
+  return updateSelectedAttributes(target, "IMG", (img) => {
+    const current = img.getAttribute("alt");
+    const next = (value ?? "").trim();
+    if (current === next) {
+      return false;
+    }
+    img.setAttribute("alt", next);
+    return true;
+  });
 }
 
 /**

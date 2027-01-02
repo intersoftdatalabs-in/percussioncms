@@ -75,6 +75,7 @@ import {
   type RichBlockTag,
   type RichInlineState,
   type RichTextAlign,
+  selectLoneRichAttributeElement,
   setRichBlockFormat,
   setRichTextAlign,
   setRichImageAlt,
@@ -922,7 +923,13 @@ export function RichTextToolbar({
     if (current.kind === "none") {
       return;
     }
-    // Snapshot the region selection before the dialog field takes focus.
+    // With no live region selection the inspector resolves the region's lone
+    // link/image; materialize that selection first so Apply replays a real
+    // range instead of collapsing the caret to the region end (Codex
+    // round-1 P2, #9823). Then snapshot before the dialog field takes focus.
+    if (captureRichSelection(region) == null) {
+      selectLoneRichAttributeElement(region);
+    }
     attrSelectionRef.current = captureRichSelection(region);
     if (current.kind === "link") {
       setAttrTarget(current.link.target);
