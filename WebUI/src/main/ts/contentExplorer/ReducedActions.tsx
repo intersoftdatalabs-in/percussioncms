@@ -47,6 +47,8 @@ import { isRecyclingExplorerPath } from "./folderPath";
 import { formatMoveItemError } from "./moveItemErrors";
 import { CreateAssetDialog } from "./CreateAssetDialog";
 import { CreatePageDialog } from "./CreatePageDialog";
+import { UploadAssetsDialog } from "./UploadAssetsDialog";
+import type { UploadOne } from "./uploadQueue";
 import { EmptyRecycleDialog } from "./EmptyRecycleDialog";
 import { ExplorerConfirmDialog } from "./ExplorerConfirmDialog";
 import { ExplorerPromptDialog } from "./ExplorerPromptDialog";
@@ -203,6 +205,13 @@ export interface ReducedActionsProps {
    * the production listing; tests inject a stub.
    */
   loadRecycleBin?: () => Promise<PSPathItem[]>;
+  /**
+   * Called after the upload dialog finishes a run with at least one uploaded
+   * file so the host can refresh the folder list/tree (#9918).
+   */
+  onUploaded?: (uploadedCount: number) => void;
+  /** Upload transport override forwarded to the upload dialog (tests). */
+  uploadOne?: UploadOne;
 }
 
 /**
@@ -246,6 +255,8 @@ export const ReducedActions = React.forwardRef<
     checkedItems,
     siblingFolderNames,
     loadRecycleBin,
+    onUploaded,
+    uploadOne,
   }: ReducedActionsProps,
   ref,
 ): React.ReactElement {
@@ -254,6 +265,7 @@ export const ReducedActions = React.forwardRef<
   const [clonePickerItem, setClonePickerItem] = useState<PSPathItem | null>(null);
   const [createPageOpen, setCreatePageOpen] = useState(false);
   const [createAssetOpen, setCreateAssetOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [renameFolderItem, setRenameFolderItem] = useState<PSPathItem | null>(null);
   const [movePickerItem, setMovePickerItem] = useState<PSPathItem | null>(null);
   /** Single-item recycle-bin restore pending confirm (#6470). */
@@ -372,6 +384,20 @@ export const ReducedActions = React.forwardRef<
     }
     setCreateAssetOpen(true);
   }, [folder, item]);
+
+  const uploadFolder = (
+    folder?.path ??
+    folder?.folderPath ??
+    item?.folderPath ??
+    ""
+  ).trim();
+
+  const handleUploadFiles = useCallback(() => {
+    if (!uploadFolder) {
+      return;
+    }
+    setUploadOpen(true);
+  }, [uploadFolder]);
 
   const handleRename = useCallback(() => {
     if (!item) return;
@@ -594,6 +620,15 @@ export const ReducedActions = React.forwardRef<
       </button>
       <button
         type="button"
+        style={actionButtonStyle(!folderWrite || !uploadFolder || isBusy)}
+        disabled={!folderWrite || !uploadFolder || isBusy}
+        onClick={handleUploadFiles}
+        data-testid="action-upload-files"
+      >
+        {message(EXPLORER_MSG.UPLOAD_FILES)}
+      </button>
+      <button
+        type="button"
         style={actionButtonStyle(!item || !itemWrite || isBusy)}
         disabled={!item || !itemWrite || isBusy}
         onClick={handleRename}
@@ -714,6 +749,15 @@ export const ReducedActions = React.forwardRef<
             await create(parent, name, contentType);
             setCreateAssetOpen(false);
           }}
+        />
+      ) : null}
+      {uploadOpen ? (
+        <UploadAssetsDialog
+          folder={uploadFolder}
+          busy={isBusy}
+          uploadOne={uploadOne}
+          onUploaded={onUploaded}
+          onClose={() => setUploadOpen(false)}
         />
       ) : null}
       {copyPickerItem ? (

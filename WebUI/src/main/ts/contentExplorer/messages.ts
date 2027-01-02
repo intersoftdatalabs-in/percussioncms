@@ -319,6 +319,29 @@ export const EXPLORER_MSG = {
   DROP_UPLOAD_NONE:
     "perc.ui.explorer@No files were uploaded",
   DROP_UPLOAD_FAILURES: "perc.ui.explorer@Upload failed for: {details}",
+  /**
+   * Multi-file upload dialog with live progress, cancel/retry and
+   * duplicate-name conflict reporting (#9918, parent #4530). Existing keys
+   * are reused where the text already exists; new keys carry 22-locale cells
+   * in CmsUi.tmx.
+   */
+  UPLOAD_FILES: "perc.ui.explorer@Upload files",
+  UPLOAD_CHOOSE_FILES: "perc.ui.explorer@Choose files",
+  UPLOAD_QUEUED: "perc.ui.explorer@Queued",
+  UPLOAD_UPLOADING: "perc.ui.explorer@Uploading",
+  UPLOAD_UPLOADED: "perc.ui.explorer@Upload complete",
+  UPLOAD_CANCELED: "perc.ui.explorer@Canceled",
+  UPLOAD_RETRY_FAILED: "perc.ui.explorer@Retry failed",
+  UPLOAD_CONFLICT_POLICY: "perc.ui.explorer@If a file already exists",
+  UPLOAD_CONFLICT_REPORT: "perc.ui.explorer@Report as conflict",
+  UPLOAD_CONFLICT_SKIP: "perc.ui.explorer@Skip existing",
+  UPLOAD_CONFLICT_OVERWRITE: "perc.ui.explorer@Overwrite existing",
+  UPLOAD_CONFLICT_KEEP_BOTH: "perc.ui.explorer@Keep both copies",
+  UPLOAD_CONFLICT_NAME:
+    "perc.ui.explorer@An item named {name} already exists in that folder",
+  UPLOAD_FAILED: "perc.ui.explorer@Failed",
+  UPLOAD_PROGRESS: "perc.ui.explorer@Progress",
+  UPLOAD_CLOSE: "perc.ui.explorer@Close",
   MULTI_RECYCLE: "perc.ui.explorer@Recycle selected",
   MULTI_RECYCLE_CONFIRM:
     "perc.ui.explorer@Recycle the checked items? Folders in the selection are recycled with their contents.",

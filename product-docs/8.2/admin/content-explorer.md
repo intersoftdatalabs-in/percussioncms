@@ -1271,6 +1271,39 @@ success is a polite announcement, rejections and partial failures are alerts.
 This is not clipboard cut-and-paste, not **Site Copy**, and not bulk upload
 from Home.
 
+### Upload files with live progress, cancel/retry, and duplicate-name handling
+
+The Explorer toolbar **Upload files** button opens a multi-file upload dialog for
+the open folder, so keyboard and mouse operators can upload without
+drag-and-drop. Choose one or more files with **Choose files**; each queued file
+gets its own row with a live progress bar and status (Queued, Uploading, Upload
+complete, Canceled, or the failure reason). **Upload files** starts the queue.
+While the batch is running, **Cancel** aborts the in-flight upload and cancels
+the remaining queued files. Failed or conflicting rows stay in the list with
+their reason, and **Retry failed** re-runs them.
+
+**If a file already exists** selects the duplicate-name policy before (or after
+a conflict, before retrying):
+
+- **Report as conflict** (default) — the upload returns HTTP 409 and the row
+  names the clashing item (`An item named … already exists in that folder`);
+  nothing is created or replaced.
+- **Skip existing** — the existing item is left untouched and the row reports the
+  duplicate-name conflict as skipped.
+- **Overwrite existing** — the existing file or image asset's binary content is
+  replaced in place; other item types (for example a page with the same name)
+  still report a conflict and are not modified.
+- **Keep both copies** — the legacy server behavior renames the new upload to a
+  unique name in the folder.
+
+When any file uploads or overwrites, the folder list and tree refresh once the
+run finishes, without a manual **Refresh**. **Close** (or **Escape** while idle)
+closes the dialog. The upload endpoint (`POST /uploadAssetFile`) accepts the same
+optional `conflictMode` form field with values `error`, `skip`, `overwrite`, or
+`uniquify` (default `uniquify`, preserving existing drag-and-drop and Home bulk
+upload behavior). Drag-and-drop upload onto a folder still uploads immediately
+and reports through the drop status region.
+
 ### Recycle selected items and folders
 
 **Content → Recycle selected** is enabled after you check one or more rows in

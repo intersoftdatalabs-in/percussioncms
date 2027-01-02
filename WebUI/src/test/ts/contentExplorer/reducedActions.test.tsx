@@ -1511,4 +1511,53 @@ describe("ReducedActions", () => {
     );
     return renderA11yGate(container);
   });
+
+  it("opens the multi-file upload dialog from the toolbar and refreshes after upload (#9918)", async () => {
+    const { handlers } = makeHandlers();
+    const onUploaded = vi.fn();
+    const uploadOne = vi.fn(async (f: File) => ({
+      fileName: f.name,
+      ok: true,
+      assetName: f.name,
+    }));
+    render(
+      <ReducedActions
+        item={FOLDER}
+        folder={FOLDER}
+        handlers={handlers}
+        onError={() => undefined}
+        uploadOne={uploadOne}
+        onUploaded={onUploaded}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("action-upload-files"));
+    expect(screen.getByTestId("explorer-upload-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("explorer-upload-folder")).toHaveTextContent(
+      "/Sites/Foo",
+    );
+    fireEvent.change(screen.getByTestId("explorer-upload-file-input"), {
+      target: {
+        files: [new File(["x"], "up.txt", { type: "text/plain" })],
+      },
+    });
+    fireEvent.click(screen.getByTestId("explorer-upload-start"));
+    await waitFor(
+      () => expect(onUploaded).toHaveBeenCalledWith(1),
+      { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT },
+    );
+    expect(uploadOne).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables the upload button when no writable folder is in context", () => {
+    const { handlers } = makeHandlers();
+    render(
+      <ReducedActions
+        item={READ_ONLY}
+        folder={READ_ONLY}
+        handlers={handlers}
+        onError={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("action-upload-files")).toBeDisabled();
+  });
 });

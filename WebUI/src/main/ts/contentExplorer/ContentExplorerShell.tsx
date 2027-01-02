@@ -5521,6 +5521,7 @@ function ContentExplorerShellInner({
               hasPreviewHandler={hasPreviewHandler}
               onError={handleActionError}
               checkedItems={Array.from(multiSelectedItems.values())}
+              onUploaded={() => handleRefreshListAndTree()}
             />
           </div>
           <div
