@@ -531,6 +531,7 @@ appears for that region:
 |---------|--------|
 | Paragraph / H2 / H3 / H4 | Switches the block at the cursor (or every block the selection spans) between a paragraph and a level-2, level-3, or level-4 heading; bare inline text is wrapped in the chosen block |
 | Blockquote | Toggles a blockquote around the current block; toggling again unwraps it, and the block keeps its paragraph/heading format inside the quote |
+| Undo, Redo | Steps the region markup back or forward through the edits made in this field (toolbar commands, typing bursts, and managed picks); enabled only while a step exists in that direction |
 | Bold, Italic, Underline | Toggle inline emphasis on the selection |
 | Strikethrough, Subscript, Superscript | Toggle struck-through, lowered, or raised text on the selection |
 | Align left, Align center, Align right, Justify | Sets the text alignment of the block at the cursor (or every block the selection spans); the active alignment is pressed, and choosing it again removes the alignment |
@@ -600,6 +601,21 @@ persists — reload the assembly host and the saved region still shows the
 sanitized HTML. This interceptor covers inline HTML regions in Active
 Assembly; single-line text, long-text, and number regions keep their
 plain native paste behavior.
+### Undo and redo in the inline rich-text region
+
+The inline toolbar keeps a bounded history of the region's markup for
+the field being edited. Every toolbar command, a burst of direct typing
+(one step per burst, not per character), and a managed link or image
+pick can be undone with the **Undo** button or **Ctrl+Z** (same on
+macOS, **Cmd+Z**) while the cursor is in the region, and redone with
+**Redo**, **Ctrl+Shift+Z**, or **Ctrl+Y**. A new edit clears the redo
+steps. Restoring a step keeps the cursor at the same text position and
+updates the pending field draft, so **Save fields** persists the undone
+or redone markup exactly like a fresh edit. The history is per field:
+switching to another field, or a save/reload repaint of the region,
+starts it again from the current markup, so an undo can never bring
+back another field's text. The link-address field keeps its own native
+text undo.
 
 ## Page workflow and check-out
 

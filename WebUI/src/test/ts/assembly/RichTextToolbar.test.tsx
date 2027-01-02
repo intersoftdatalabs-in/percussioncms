@@ -812,4 +812,152 @@ describe("RichTextToolbar", () => {
     expect(target.querySelectorAll("a")).toHaveLength(1);
     document.getSelection()?.removeAllRanges();
   });
+
+  it("undo/redo buttons start disabled, then walk a bold command (#9915)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const undo = screen.getByTestId("assembly-rich-undo") as HTMLButtonElement;
+    const redo = screen.getByTestId("assembly-rich-redo") as HTMLButtonElement;
+    expect(undo.disabled).toBe(true);
+    expect(redo.disabled).toBe(true);
+    // Accessible names are the visible TipTap Undo/Redo labels.
+    expect(undo.getAttribute("aria-label")).toBeTruthy();
+    expect(undo.textContent).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("assembly-rich-bold"));
+    expect(target.innerHTML).toContain("<strong>");
+    expect(undo.disabled).toBe(false);
+    expect(redo.disabled).toBe(true);
+
+    fireEvent.click(undo);
+    expect(target.innerHTML).toBe("<p>About the site</p>");
+    expect(onApplied).toHaveBeenCalledWith("<p>About the site</p>");
+    expect(undo.disabled).toBe(true);
+    expect(redo.disabled).toBe(false);
+
+    fireEvent.click(redo);
+    expect(target.innerHTML).toContain("<strong>");
+    expect(redo.disabled).toBe(true);
+    expect(undo.disabled).toBe(false);
+  });
+
+  it("Ctrl/Cmd+Z chords in the region undo and redo deterministically (#9915)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    fireEvent.click(screen.getByTestId("assembly-rich-bold"));
+    expect(target.innerHTML).toContain("<strong>");
+
+    // Plain z without a modifier is left alone (typing).
+    fireEvent.keyDown(target, { key: "z" });
+    expect(target.innerHTML).toContain("<strong>");
+
+    fireEvent.keyDown(target, { key: "z", ctrlKey: true });
+    expect(target.innerHTML).toBe("<p>About the site</p>");
+
+    // Ctrl+Shift+Z redoes; Ctrl+Z undoes again; Ctrl+Y redoes.
+    fireEvent.keyDown(target, { key: "Z", metaKey: true, shiftKey: true });
+    expect(target.innerHTML).toContain("<strong>");
+    fireEvent.keyDown(target, { key: "z", ctrlKey: true });
+    expect(target.innerHTML).toBe("<p>About the site</p>");
+    fireEvent.keyDown(target, { key: "y", ctrlKey: true });
+    expect(target.innerHTML).toContain("<strong>");
+
+    // At the bottom of the stack the chord is a harmless no-op.
+    fireEvent.keyDown(target, { key: "z", ctrlKey: true });
+    fireEvent.keyDown(target, { key: "z", ctrlKey: true });
+    expect(target.innerHTML).toBe("<p>About the site</p>");
+  });
+
+  it("typing in the region records one coalesced undo step (#9915)", () => {
+    const target = makeTarget("<p>About</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    target.innerHTML = "<p>About!</p>";
+    fireEvent.input(target);
+    target.innerHTML = "<p>About!!</p>";
+    fireEvent.input(target);
+    const undo = screen.getByTestId("assembly-rich-undo") as HTMLButtonElement;
+    expect(undo.disabled).toBe(false);
+    fireEvent.click(undo);
+    // Both keystrokes undo as one burst back to the mount snapshot.
+    expect(target.innerHTML).toBe("<p>About</p>");
+  });
+
+  it("a fresh command after undo clears redo (#9915)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    fireEvent.click(screen.getByTestId("assembly-rich-bold"));
+    fireEvent.click(screen.getByTestId("assembly-rich-undo"));
+    expect(
+      (screen.getByTestId("assembly-rich-redo") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    fireEvent.click(screen.getByTestId("assembly-rich-italic"));
+    expect(target.innerHTML).toContain("<em>");
+    expect(
+      (screen.getByTestId("assembly-rich-redo") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("a managed pick landing after picker selection churn records one step (#9915)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onBrowseManagedLink = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onBrowseManagedLink={onBrowseManagedLink}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("assembly-rich-link-browse"));
+    expect(onBrowseManagedLink).toHaveBeenCalledTimes(1);
+    // Picker focus-steal selection churn with unchanged markup must not
+    // disarm the external-edit sync.
+    fireEvent(document, new Event("selectionchange"));
+    expect(
+      (screen.getByTestId("assembly-rich-undo") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    // The host applies the pick outside the toolbar; the following
+    // selection change records it as one discrete step.
+    target.innerHTML = '<p><a href="https://example.com">About the site</a></p>';
+    fireEvent(document, new Event("selectionchange"));
+    const undo = screen.getByTestId("assembly-rich-undo") as HTMLButtonElement;
+    expect(undo.disabled).toBe(false);
+    fireEvent.click(undo);
+    expect(target.innerHTML).toBe("<p>About the site</p>");
+  });
+
+  it("replacing the target element resets the history epoch (#9915)", () => {
+    const first = makeTarget("<p>First field</p>");
+    const { rerender } = render(
+      <RichTextToolbar target={first} fieldName="body" fieldLabel="Body" />,
+    );
+    fireEvent.click(screen.getByTestId("assembly-rich-bold"));
+    expect(
+      (screen.getByTestId("assembly-rich-undo") as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Same toolbar, new region element (save/reload repaint): the old
+    // field's snapshots must not leak into the new baseline.
+    const second = makeTarget("<p>Reloaded body</p>");
+    rerender(<RichTextToolbar target={second} fieldName="body" fieldLabel="Body" />);
+    expect(
+      (screen.getByTestId("assembly-rich-undo") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("assembly-rich-redo") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-rich-bold"));
+    expect(second.innerHTML).toContain("<strong>");
+    fireEvent.click(screen.getByTestId("assembly-rich-undo"));
+    expect(second.innerHTML).toBe("<p>Reloaded body</p>");
+    expect(first.innerHTML).toContain("<strong>");
+  });
 });
