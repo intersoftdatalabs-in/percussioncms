@@ -5072,6 +5072,73 @@ describe("PipelineDetailPanel", () => {
     );
   });
 
+  it("Re-validate refreshes Problems diagnostics and disables while in flight", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getApplicationValidation.mockResolvedValueOnce({
+      name: "sys_cmpDocuments",
+      valid: false,
+      errorCount: 1,
+      warningCount: 0,
+      problems: [{ severity: "ERROR", code: "1301", message: "Stale mapper issue" }],
+    });
+    let resolveRevalidate!: (value: unknown) => void;
+    getApplicationValidation.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRevalidate = resolve;
+        }),
+    );
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-problems-table").textContent).toContain(
+        "Stale mapper issue",
+      );
+    });
+    const button = screen.getByTestId("developer-pipe-problems-revalidate") as HTMLButtonElement;
+    expect(button.textContent).toBe(DEV_MSG.PIPE_PROBLEMS_REVALIDATE);
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-pipe-problems-revalidate").textContent,
+      ).toBe(DEV_MSG.PIPE_PROBLEMS_REVALIDATING);
+    });
+    expect(
+      (screen.getByTestId("developer-pipe-problems-revalidate") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await act(async () => {
+      resolveRevalidate({
+        name: "sys_cmpDocuments",
+        valid: true,
+        errorCount: 0,
+        warningCount: 0,
+        problems: [],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-problems-empty")).toBeTruthy();
+    });
+    expect(getApplicationValidation).toHaveBeenCalledTimes(2);
+    expect(
+      (screen.getByTestId("developer-pipe-problems-revalidate") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("renders forbidden Problems state when validation returns 403", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getApplicationValidation.mockRejectedValue({
+      status: 403,
+      statusText: "Forbidden",
+      body: null,
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-problems-forbidden")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-problems-forbidden").textContent).toBe(
+      DEV_MSG.PIPE_PROBLEMS_FORBIDDEN,
+    );
+  });
+
   it("views OpenAPI YAML documenting a resource path", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     renderDetail(true);
