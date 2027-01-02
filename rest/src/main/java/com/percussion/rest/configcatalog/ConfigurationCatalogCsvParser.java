@@ -200,19 +200,18 @@ public final class ConfigurationCatalogCsvParser {
     }
   }
 
-  /** Resolve one required column by trimmed, case-insensitive header name; -1 when absent. */
+  /**
+   * Resolve one required column by trimmed, case-insensitive header name; -1 when absent.
+   * Duplicate header names are already rejected by {@link #validateHeaderRow} before this runs,
+   * so the first match is the only match (agy review #9907).
+   */
   private static int columnIndex(List<String> header, String column) {
-    int found = -1;
     for (int i = 0; i < header.size(); i++) {
       if (column.equals(header.get(i).trim().toLowerCase(Locale.ROOT))) {
-        if (found >= 0) {
-          throw new IllegalArgumentException(
-              "CSV import header row repeats the '" + column + "' column");
-        }
-        found = i;
+        return i;
       }
     }
-    return found;
+    return -1;
   }
 
   /** Build one import entry from a data record, rejecting blanks, duplicates, and controls. */
