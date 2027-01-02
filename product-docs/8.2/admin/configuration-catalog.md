@@ -158,26 +158,30 @@ detail panel repeats it, so you can see at a glance who can see a key.
   as search. **Modified from default only** shows only keys whose live value
   differs from the shipped default; **Show** (**All** / **Writable** /
   **Read-only**, #9358) isolates editable keys from the read-only discovery
-  rows; and **Pending restart only** shows just the keys that were edited for
-  a restart and have not taken effect yet. All four browse filters are applied
-  **server-side** (`modifiedOnly`, `pendingRestart`, `readOnly`, and
-  `visibility` query parameters on `GET /services/configcatalog`) and combine
+  rows; **Pending restart only** shows just the keys that were edited for
+  a restart and have not taken effect yet; and **Drifted from disk only**
+  shows only `server.properties` keys whose live in-memory value differs from
+  the value currently written on disk (#9838, see *Live in-memory vs on-disk
+  drift* below). All five browse filters are applied
+  **server-side** (`modifiedOnly`, `pendingRestart`, `readOnly`, `visibility`,
+  and `driftedOnly` query parameters on `GET /services/configcatalog`) and combine
   with the search text, category, and source-file filters while preserving the
   role visibility rules — a Designer-only caller never receives Admin rows
   even when requesting `visibility=ADMIN`. The facets response's summary counts
   (`total`, `modifiedCount`, `pendingRestartCount`, `readOnlyCount`,
-  `writableCount`) are shown next to the **All** / **Writable** / **Read-only**
-  pills and the **Modified from default only** / **Pending restart only**
-  toggles for the full catalog visible to your role. **Clear filters** resets
-  the search text, category, source file, visibility, modified, access, and
-  pending-restart filters and reloads the full catalog — it is also offered
+  `writableCount`, `inMemoryDriftCount`) are shown next to the **All** /
+  **Writable** / **Read-only** pills and the **Modified from default only** /
+  **Pending restart only** / **Drifted from disk only** toggles for the full
+  catalog visible to your role. **Clear filters** resets the search text,
+  category, source file, visibility, modified, access, pending-restart, and
+  drifted-only filters and reloads the full catalog — it is also offered
   from the empty-results message when no rows match the current filters.
 - **Bookmark and share a filtered view (#9795).** The active search text,
   category, source file, visibility, **Show** access pill, **Modified from
-  default only**, and **Pending restart only** settings — plus the inspected
-  key — are mirrored into the address bar as query parameters (`q`,
-  `category`, `sourceFile`, `visibility`, `access`, `modifiedOnly=1`,
-  `pendingRestart=1`, `key`). Reloading or sharing that URL (in either the
+  default only**, **Pending restart only**, and **Drifted from disk only**
+  settings — plus the inspected key — are mirrored into the address bar as
+  query parameters (`q`, `category`, `sourceFile`, `visibility`, `access`,
+  `modifiedOnly=1`, `pendingRestart=1`, `driftedOnly=1`, `key`). Reloading or sharing that URL (in either the
   path form `/cm/app/admin/configuration?…` or the entry form
   `/cm/app/spa.jsp?entry=admin&tab=configuration&…`) restores the exact
   filtered view with the key's detail panel open; defaults are omitted from
@@ -202,6 +206,29 @@ detail panel repeats it, so you can see at a glance who can see a key.
   pagination to page 1. Sorting and paging are client-side over the
   filtered results only — the `GET /services/configcatalog` response and
   the filtered export are unchanged.
+- **Live in-memory vs on-disk drift (#9838).** `server.properties` values
+  are read by the running server from memory, so a hand-edit of the file on
+  disk (or a write made by another cluster node) is invisible to the running
+  JVM until a restart or a catalog edit conflicts with it. The catalog now
+  compares each visible `server.properties` key's live in-memory value with
+  the value currently parsed from `server.properties` on disk and reports:
+  - `inMemoryDrift` — `true` when the running value differs from the value on
+    disk; `false` when they match; absent for `config.xml` and discovered
+    read-only domains, and when the file cannot be read (never a false
+    positive).
+  - `onDiskValue` — the current value on disk, **masked exactly like the live
+    value** (`********` for configured secrets; never the raw secret on
+    either side). Absent when the key is not present on disk.
+  A **Drifted** badge appears on each drifted row, and the detail panel shows
+  **On-disk value** plus an **In-memory vs disk** row (for example
+  `9992 → 9999` with masked secret values) and an *In sync* confirmation when
+  they match. The **Drifted from disk only** toggle adds the
+  `driftedOnly=true` query parameter (honored by both the list and export
+  endpoints, which return only entries flagged `inMemoryDrift=true`) with the
+  matching `inMemoryDriftCount` next to the toggle. Only keys whose
+  catalog source file is `server.properties` take part: `config.xml` and
+  read-only domains are already re-read from disk on every request and carry
+  no drift fields.
 - Select a key to inspect its detail: current and default values, data
   type, visibility, restart behavior, and secret state, and to edit it.
 - **Escape closes the open panel (#9562).** Press **Escape** in the detail
@@ -1588,7 +1615,10 @@ REST (secrets masked in every response):
   generic boolean keys), `allowEmpty` (`true` when validation accepts an
   empty/unset value, `false` when empty is rejected), and
   `minValue`/`maxValue` (inclusive bounds for bounded integer/long keys; absent
-  when unbounded or non-numeric). These fields mirror the server-side
+  when unbounded or non-numeric). `server.properties` entries additionally
+  carry `inMemoryDrift` (true when the live in-memory value differs from the
+  value on disk, #9838) and `onDiskValue` (the masked on-disk value; absent
+  when not on disk or the file is unreadable). These fields mirror the server-side
   validation rules one-to-one — for example `bindPort` carries `minValue: 1`,
   `maxValue: 65535`; `logTo` carries `allowedValues: ["DBMS", "FILE"]`,
   `allowEmpty: false`; and `proxyProtocol` carries
@@ -1604,8 +1634,10 @@ REST (secrets masked in every response):
   `modifiedOnly=true` (only entries differing from the shipped default),
   `pendingRestart=true|false` (only pending restart / only not pending),
   `readOnly=true|false` (only read-only discovery entries / only writable
-  entries), and `visibility=ADMIN|DEVELOPER` (case-insensitive primary
-  visibility; any other value is 400). Invalid booleans are 400. The filters
+  entries), `visibility=ADMIN|DEVELOPER` (case-insensitive primary
+  visibility; any other value is 400), and `driftedOnly=true` (only
+  `server.properties` entries whose live in-memory value differs from the
+  on-disk value, #9838). Invalid booleans are 400. The filters
   never bypass RBAC: Designer-only callers still receive only `DEVELOPER`
   entries (an explicit `visibility=ADMIN` returns an empty list rather than
   Admin rows).
@@ -1614,7 +1646,9 @@ REST (secrets masked in every response):
   catalog: `categories` (distinct visible categories sorted
   case-insensitively), `sourceFiles` (distinct visible source files sorted
   case-insensitively), summary counts `total`, `modifiedCount`,
-  `pendingRestartCount`, `readOnlyCount`, and `writableCount` over the full
+  `pendingRestartCount`, `readOnlyCount`, `writableCount`, and
+  `inMemoryDriftCount` (#9838, visible server.properties entries whose live
+  in-memory value differs from disk) over the full
   visible catalog (not narrowed by browse filters), and `canEdit` (#9653 —
   `true` when the caller is Admin and may write, `false` for read-only
   Designer callers, derived from the same fail-closed Admin check used for
@@ -1637,7 +1671,7 @@ REST (secrets masked in every response):
   timestamp — metadata only, masked value fields `null`; no configuration file or value is
   changed). The response carries `clearedKeys`, `clearedEntries`, `clearedCount`, and
   `remainingCount`.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml|perc.mod|perc-config.mod|perc-ds.mod|perc-logging.mod|perc-mq.mod|jvm.mod|contrast.mod|clientproxy.properties|.key|.legacy-key|fop.config|default.xml|tree.xml|ContentEditorSystemDef.xml|InstallPackages.xml|InstallPackages.upgrade.xml|sys_DatabaseFunctionDefs.xml|velocity.properties|velocity-precompile.properties|tools.xml>`&modifiedOnly=<true|false>&pendingRestart=<true|false>&readOnly=<true|false>&visibility=<ADMIN|DEVELOPER>&format=<json|csv|properties>`
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml|perc.mod|perc-config.mod|perc-ds.mod|perc-logging.mod|perc-mq.mod|jvm.mod|contrast.mod|clientproxy.properties|.key|.legacy-key|fop.config|default.xml|tree.xml|ContentEditorSystemDef.xml|InstallPackages.xml|InstallPackages.upgrade.xml|sys_DatabaseFunctionDefs.xml|velocity.properties|velocity-precompile.properties|tools.xml>`&modifiedOnly=<true|false>&pendingRestart=<true|false>&readOnly=<true|false>&visibility=<ADMIN|DEVELOPER>&driftedOnly=<true|false>&format=<json|csv|properties>`
   — **redacted download** of the filtered catalog for auditing/environment diffing (#9068;
   browse-filter parity and CSV/`.properties` formats #9558). `format=json` (the default) returns
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`;

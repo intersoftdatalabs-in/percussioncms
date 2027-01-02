@@ -1827,6 +1827,17 @@ describe("configcatalog api", () => {
     expect(url).toContain("visibility=ADMIN");
   });
 
+  it("list sends driftedOnly=true only when the drift filter is active (#9838)", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse([], 200));
+    vi.stubGlobal("fetch", fetchMock);
+    await listConfigurationCatalog({ driftedOnly: true });
+    expect(String(fetchMock.mock.calls[0][0])).toContain("driftedOnly=true");
+    const off = vi.fn(async () => jsonResponse([], 200));
+    vi.stubGlobal("fetch", off);
+    await listConfigurationCatalog({ driftedOnly: false });
+    expect(String(off.mock.calls[0][0])).not.toContain("driftedOnly");
+  });
+
   it("list omits inactive browse filters from the query string (#9482)", async () => {
     const fetchMock = vi.fn(async () => jsonResponse([], 200));
     vi.stubGlobal("fetch", fetchMock);
@@ -1847,6 +1858,7 @@ describe("configcatalog api", () => {
             pendingRestartCount: 0,
             readOnlyCount: "1",
             writableCount: 2,
+            inMemoryDriftCount: 3,
             canEdit: false,
           },
         },
@@ -1863,6 +1875,7 @@ describe("configcatalog api", () => {
     expect(facets.pendingRestartCount).toBe(0);
     expect(facets.readOnlyCount).toBe(1);
     expect(facets.writableCount).toBe(2);
+    expect(facets.inMemoryDriftCount).toBe(3);
     // #9653: caller write capability is coerced from the facets payload.
     expect(facets.canEdit).toBe(false);
   });

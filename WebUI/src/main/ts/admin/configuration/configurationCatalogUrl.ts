@@ -31,7 +31,7 @@ import { SPA_APP_MOUNT, SPA_PAGES_MOUNT } from "../../app/deepLinks/spaBasename"
  *   <li>{@code access} — {@code writable} | {@code readonly} (the Show pills;
  *       {@code all} is the default and omitted). The legacy server spelling
  *       {@code readOnly=1/0} is accepted on parse as an alias.</li>
- *   <li>{@code modifiedOnly=1}, {@code pendingRestart=1} — toggles
+ *   <li>{@code modifiedOnly=1}, {@code pendingRestart=1}, {@code driftedOnly=1} — toggles
  *       ({@code pendingRestartOnly} accepted as a parse alias)</li>
  *   <li>{@code key} — the inspected entry key</li>
  * </ul>
@@ -50,6 +50,7 @@ export interface ConfigurationCatalogUrlState {
   accessFilter: AccessFilter;
   modifiedOnly: boolean;
   pendingRestartOnly: boolean;
+  driftedOnly: boolean;
   key: string;
 }
 
@@ -61,6 +62,7 @@ export const DEFAULT_CONFIGURATION_CATALOG_URL_STATE: ConfigurationCatalogUrlSta
   accessFilter: "all",
   modifiedOnly: false,
   pendingRestartOnly: false,
+  driftedOnly: false,
   key: "",
 };
 
@@ -75,6 +77,7 @@ export const CONFIGURATION_CATALOG_URL_PARAMS = [
   "modifiedOnly",
   "pendingRestart",
   "pendingRestartOnly",
+  "driftedOnly",
   "key",
 ] as const;
 
@@ -133,6 +136,7 @@ export function parseConfigurationCatalogUrl(
     accessFilter: parseAccessFilter(params),
     modifiedOnly: parseBooleanFlag(params, "modifiedOnly"),
     pendingRestartOnly: parseBooleanFlag(params, "pendingRestart", "pendingRestartOnly"),
+    driftedOnly: parseBooleanFlag(params, "driftedOnly"),
     key: (params.get("key") ?? "").trim(),
   };
 }
@@ -169,6 +173,9 @@ export function serializeConfigurationCatalogUrl(
   }
   if (state.pendingRestartOnly) {
     params.set("pendingRestart", "1");
+  }
+  if (state.driftedOnly) {
+    params.set("driftedOnly", "1");
   }
   if (state.key.trim() !== "") {
     params.set("key", state.key);

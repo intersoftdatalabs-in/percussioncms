@@ -269,6 +269,7 @@ const DEFAULT_FACETS = {
   pendingRestartCount: 0,
   readOnlyCount: 1,
   writableCount: 2,
+  inMemoryDriftCount: 0,
   canEdit: true,
 };
 
@@ -5422,6 +5423,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       pendingRestartCount: 3,
       readOnlyCount: 4,
       writableCount: 3,
+      inMemoryDriftCount: 0,
     });
     mockedList.mockResolvedValue([PORT]);
     render(<ConfigurationCatalogSection />);

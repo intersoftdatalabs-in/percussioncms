@@ -87,6 +87,19 @@ export type ConfigurationCatalogEntry = {
    * written. Keyed server-side, so it never exposes a secret. Absent on legacy payloads.
    */
   concurrencyToken?: string;
+  /**
+   * True when this `server.properties` entry's live in-memory value (what the running server is
+   * using) differs from the value currently written on disk (#9838) — a hand-edit or another
+   * cluster node's write that this JVM has not loaded. Absent for config.xml / read-only
+   * discovery surfaces and when the file cannot be read (never a false positive).
+   */
+  inMemoryDrift?: boolean;
+  /**
+   * The value currently stored in `server.properties` on disk (#9838), masked exactly like
+   * `currentValue` (secrets are always `********`, never raw). Absent when the key is not on
+   * disk, the file is unreadable, or the entry is not a server.properties entry.
+   */
+  onDiskValue?: string;
 };
 
 /** The only value a secret entry may ever carry across the wire. */
@@ -448,6 +461,11 @@ export type ConfigurationCatalogFilters = {
   readOnly?: boolean;
   /** Primary visibility filter ({@code ADMIN} or {@code DEVELOPER}); blank/undefined = all. */
   visibility?: string;
+  /**
+   * Server-side browse filter (#9838): true keeps only server.properties entries whose live
+   * in-memory value differs from the value on disk; undefined/false adds no restriction.
+   */
+  driftedOnly?: boolean;
 };
 
 /** Server-driven browse facets returned by {@code GET /configcatalog/facets} (#9482). */
@@ -459,6 +477,11 @@ export type ConfigurationCatalogFacets = {
   pendingRestartCount: number;
   readOnlyCount: number;
   writableCount: number;
+  /**
+   * Visible server.properties entries whose live in-memory value differs from the value on disk
+   * (#9838); shown next to the Drifted only toggle.
+   */
+  inMemoryDriftCount: number;
   /**
    * True when the calling role may edit catalog values (Admin); false for read-only Designer
    * callers (#9653). Absent on legacy payloads — callers treat absent as editable.
@@ -593,6 +616,10 @@ export function asConfigurationCatalogEntry(
     lastModifiedBy: textField(body.lastModifiedBy),
     readOnly: boolField(body.readOnly),
     concurrencyToken: textField(body.concurrencyToken),
+    inMemoryDrift: boolField(body.inMemoryDrift),
+    // Defense-in-depth client masking (#9838): the on-disk value is masked exactly like
+    // currentValue, so a secret entry can never render a raw value even from a buggy server.
+    onDiskValue: maskIfSecret(textField(body.onDiskValue), secret),
   };
 }
 
@@ -657,6 +684,10 @@ function filterSuffix(filters: ConfigurationCatalogFilters): string {
   if (visibility) {
     params.set("visibility", visibility);
   }
+  // Live-vs-on-disk drift filter (#9838): an "only" flag, so only `true` is sent.
+  if (filters.driftedOnly === true) {
+    params.set("driftedOnly", "true");
+  }
   return params.toString();
 }
 
@@ -694,6 +725,7 @@ export function asConfigurationCatalogFacets(value: unknown): ConfigurationCatal
       pendingRestartCount: 0,
       readOnlyCount: 0,
       writableCount: 0,
+      inMemoryDriftCount: 0,
     };
   }
   const inner =
@@ -709,6 +741,7 @@ export function asConfigurationCatalogFacets(value: unknown): ConfigurationCatal
     pendingRestartCount: countField(body.pendingRestartCount),
     readOnlyCount: countField(body.readOnlyCount),
     writableCount: countField(body.writableCount),
+    inMemoryDriftCount: countField(body.inMemoryDriftCount),
     canEdit: boolField(body.canEdit),
   };
 }

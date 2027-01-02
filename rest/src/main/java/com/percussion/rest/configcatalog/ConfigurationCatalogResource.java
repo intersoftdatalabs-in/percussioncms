@@ -93,10 +93,13 @@ public class ConfigurationCatalogResource {
               + " server-side browse filters modifiedOnly (true = only entries differing from the"
               + " shipped default), pendingRestart (true = only pending restart, false = only not"
               + " pending), readOnly (true = only read-only discovery entries, false = only"
-              + " writable entries), and visibility (ADMIN or DEVELOPER, case-insensitive)."
-              + " Invalid boolean or visibility values are 400. Secret current values are always"
-              + " masked (********). Admin or Designer role required; non-Admin Designer callers"
-              + " only receive DEVELOPER-visibility entries regardless of the visibility filter.",
+              + " writable entries), visibility (ADMIN or DEVELOPER, case-insensitive), and"
+              + " driftedOnly (true = only server.properties entries whose live in-memory value"
+              + " differs from the value currently on disk, #9838; the entry's onDiskValue is"
+              + " masked like currentValue). Invalid boolean or visibility values are 400. Secret"
+              + " current values are always masked (********). Admin or Designer role required;"
+              + " non-Admin Designer callers only receive DEVELOPER-visibility entries regardless"
+              + " of the visibility filter.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -108,7 +111,9 @@ public class ConfigurationCatalogResource {
                             schema = @Schema(implementation = ConfigurationCatalogEntry.class)))),
         @ApiResponse(
             responseCode = "400",
-            description = "Invalid modifiedOnly/pendingRestart/readOnly boolean or visibility value"),
+            description =
+                "Invalid modifiedOnly/pendingRestart/readOnly/driftedOnly boolean or visibility"
+                    + " value"),
         @ApiResponse(responseCode = "403", description = "Admin or Designer role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
@@ -134,11 +139,18 @@ public class ConfigurationCatalogResource {
           String readOnly,
       @Parameter(description = "Primary visibility filter: ADMIN or DEVELOPER (case-insensitive)")
           @QueryParam("visibility")
-          String visibility) {
+          String visibility,
+      @Parameter(
+              description =
+                  "true = only server.properties entries whose live in-memory value differs from"
+                      + " the on-disk value (#9838); false/absent = all")
+          @QueryParam("driftedOnly")
+          String driftedOnly) {
     try {
       Boolean modifiedOnlyFlag = parseOptionalBoolean(modifiedOnly, "modifiedOnly");
       Boolean pendingRestartFlag = parseOptionalBoolean(pendingRestart, "pendingRestart");
       Boolean readOnlyFlag = parseOptionalBoolean(readOnly, "readOnly");
+      Boolean driftedOnlyFlag = parseOptionalBoolean(driftedOnly, "driftedOnly");
       List<ConfigurationCatalogEntry> entries =
           requireAdaptor()
               .listEntries(
@@ -149,7 +161,18 @@ public class ConfigurationCatalogResource {
                   pendingRestartFlag,
                   readOnlyFlag,
                   visibility);
-      return entries != null ? entries : List.of();
+      if (entries == null) {
+        return List.of();
+      }
+      // Live-vs-on-disk drift filter (#9838): the adaptor stamps inMemoryDrift on every
+      // server.properties entry; an unreadable/missing file leaves the flag absent (never
+      // flagged), so driftedOnly can only narrow, never invent, drift.
+      if (Boolean.TRUE.equals(driftedOnlyFlag)) {
+        return entries.stream()
+            .filter(e -> e != null && Boolean.TRUE.equals(e.getInMemoryDrift()))
+            .toList();
+      }
+      return entries;
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {
@@ -367,7 +390,8 @@ public class ConfigurationCatalogResource {
               + " spreadsheet-formula neutralization; format=properties returns Java"
               + " .properties text (key=currentValue per line, fully escaped). Unknown formats"
               + " are 400. Honors every list filter identically — q, category, sourceFile,"
-              + " modifiedOnly, pendingRestart, readOnly, and visibility — and the same"
+              + " modifiedOnly, pendingRestart, readOnly, visibility, and driftedOnly (#9838: only"
+              + " server.properties entries whose in-memory value differs from disk) — and the same"
               + " Admin-or-Designer RBAC as the list endpoint; Designer-only callers receive only"
               + " DEVELOPER-visibility entries. Secret values are always masked (******** or null"
               + " / empty), never raw. Sets Content-Disposition: attachment with a fixed safe"
@@ -386,8 +410,8 @@ public class ConfigurationCatalogResource {
         @ApiResponse(
             responseCode = "400",
             description =
-                "Invalid modifiedOnly/pendingRestart/readOnly boolean, visibility value, or"
-                    + " format"),
+                "Invalid modifiedOnly/pendingRestart/readOnly/driftedOnly boolean, visibility"
+                    + " value, or format"),
         @ApiResponse(responseCode = "403", description = "Admin or Designer role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
@@ -414,6 +438,12 @@ public class ConfigurationCatalogResource {
       @Parameter(description = "Primary visibility filter: ADMIN or DEVELOPER (case-insensitive)")
           @QueryParam("visibility")
           String visibility,
+      @Parameter(
+              description =
+                  "true = only server.properties entries whose live in-memory value differs from"
+                      + " the on-disk value (#9838); false/absent = all")
+          @QueryParam("driftedOnly")
+          String driftedOnly,
       @Parameter(description = "Export format: json (default), csv, or properties")
           @QueryParam("format")
           String format) {
@@ -421,6 +451,7 @@ public class ConfigurationCatalogResource {
       Boolean modifiedOnlyFlag = parseOptionalBoolean(modifiedOnly, "modifiedOnly");
       Boolean pendingRestartFlag = parseOptionalBoolean(pendingRestart, "pendingRestart");
       Boolean readOnlyFlag = parseOptionalBoolean(readOnly, "readOnly");
+      Boolean driftedOnlyFlag = parseOptionalBoolean(driftedOnly, "driftedOnly");
       ConfigurationCatalogExport export =
           requireAdaptor()
               .exportEntries(
@@ -442,6 +473,13 @@ public class ConfigurationCatalogResource {
       }
       if (export.getEntries() == null) {
         export.setEntries(List.of());
+      }
+      // Export filter parity (#9838): driftedOnly narrows the same way as on the list endpoint.
+      if (Boolean.TRUE.equals(driftedOnlyFlag)) {
+        export.setEntries(
+            export.getEntries().stream()
+                .filter(e -> e != null && Boolean.TRUE.equals(e.getInMemoryDrift()))
+                .toList());
       }
       // Format validation runs after the adaptor (RBAC) call, mirroring /audit/export: a
       // non-privileged caller gets 403, never a 400 format oracle.

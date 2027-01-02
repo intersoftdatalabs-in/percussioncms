@@ -38,6 +38,8 @@ export interface CatalogFilterBarProps {
   modifiedOnly: boolean;
   accessFilter: AccessFilter;
   pendingRestartOnly: boolean;
+  /** Live in-memory vs on-disk drift filter (#9838): server-side `driftedOnly=true`. */
+  driftedOnly: boolean;
   facets: ConfigurationCatalogFacets | null;
   categoryOptions: string[];
   sourceFileOptions: string[];
@@ -61,6 +63,7 @@ export interface CatalogFilterBarProps {
   onModifiedOnlyChange: (value: boolean) => void;
   onAccessFilterChange: (value: AccessFilter) => void;
   onPendingRestartOnlyChange: (value: boolean) => void;
+  onDriftedOnlyChange: (value: boolean) => void;
   onClearFilters: () => void;
   onSearchSubmit: () => void;
   onExportFormatChange: (value: ConfigurationCatalogExportFormat) => void;
@@ -94,6 +97,7 @@ export function CatalogFilterBar({
   modifiedOnly,
   accessFilter,
   pendingRestartOnly,
+  driftedOnly,
   facets,
   categoryOptions,
   sourceFileOptions,
@@ -116,6 +120,7 @@ export function CatalogFilterBar({
   onModifiedOnlyChange,
   onAccessFilterChange,
   onPendingRestartOnlyChange,
+  onDriftedOnlyChange,
   onClearFilters,
   onSearchSubmit,
   onExportFormatChange,
@@ -290,6 +295,28 @@ export function CatalogFilterBar({
         />
         {message(ADMIN_MSG.CONFIG_PENDING_RESTART_ONLY)}
         {facets ? ` (${facets.pendingRestartCount})` : ""}
+      </label>
+      {/* Live in-memory vs on-disk drift filter (#9838): server-side `driftedOnly=true`,
+          count from facets.inMemoryDriftCount (server.properties entries whose running value
+          differs from the file on disk). */}
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          fontSize: 13,
+          color: "#475569",
+          paddingBottom: 6,
+        }}
+      >
+        <input
+          type="checkbox"
+          data-testid="config-drifted-only"
+          checked={driftedOnly}
+          onChange={(e) => onDriftedOnlyChange(e.target.checked)}
+        />
+        {message(ADMIN_MSG.CONFIG_DRIFTED_ONLY)}
+        {facets ? ` (${facets.inMemoryDriftCount ?? 0})` : ""}
       </label>
       <button
         type="button"

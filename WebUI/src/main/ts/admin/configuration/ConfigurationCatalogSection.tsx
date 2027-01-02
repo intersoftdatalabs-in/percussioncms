@@ -136,6 +136,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [pendingRestartOnly, setPendingRestartOnly] = useState(
     initialUrlState.pendingRestartOnly,
   );
+  // Live in-memory vs on-disk drift filter (#9838): server-side `driftedOnly=true`.
+  const [driftedOnly, setDriftedOnly] = useState(initialUrlState.driftedOnly);
   // Server-driven catalog facets (#9482): category/source filter options + pill counts.
   const [facets, setFacets] = useState<ConfigurationCatalogFacets | null>(null);
   // Role-aware read-only state (#9653): facets.canEdit === false means the caller (Designer) may
@@ -375,6 +377,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     visibility: string;
     accessFilter: AccessFilter;
     pendingRestartOnly: boolean;
+    driftedOnly: boolean;
   }>({
     query: "",
     category: "",
@@ -383,6 +386,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     visibility: "",
     accessFilter: "all",
     pendingRestartOnly: false,
+    driftedOnly: false,
   });
 
   // Whether an entry returned by a write still matches the latest applied server-side filters
@@ -396,6 +400,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
         return false;
       }
       if (applied.pendingRestartOnly && entry.pendingRestart !== true) {
+        return false;
+      }
+      if (applied.driftedOnly && entry.inMemoryDrift !== true) {
         return false;
       }
       if (applied.accessFilter === "readonly" && entry.readOnly !== true) {
@@ -449,6 +456,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         visibility?: string;
         accessFilter?: AccessFilter;
         pendingRestartOnly?: boolean;
+        driftedOnly?: boolean;
       },
       // Multi-key write reconciliation (#9733): keys a completed import / bulk-reset /
       // file-wide rollback just wrote. Reloaded rows already reconcile their own keys
@@ -470,6 +478,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         const nextVisibility = overrides?.visibility ?? visibility;
         const nextAccessFilter = overrides?.accessFilter ?? accessFilter;
         const nextPendingRestartOnly = overrides?.pendingRestartOnly ?? pendingRestartOnly;
+        const nextDriftedOnly = overrides?.driftedOnly ?? driftedOnly;
         appliedCatalogFilters.current = {
           query: nextQuery,
           category: nextCategory,
@@ -478,6 +487,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           visibility: nextVisibility,
           accessFilter: nextAccessFilter,
           pendingRestartOnly: nextPendingRestartOnly,
+          driftedOnly: nextDriftedOnly,
         };
         // Server-side browse filters (#9482): active toggles are sent to GET /configcatalog;
         // inactive filters are omitted from the query string.
@@ -491,6 +501,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
         }
         if (nextPendingRestartOnly) {
           filters.pendingRestart = true;
+        }
+        if (nextDriftedOnly) {
+          filters.driftedOnly = true;
         }
         if (nextAccessFilter !== "all") {
           filters.readOnly = nextAccessFilter === "readonly";
@@ -544,6 +557,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           !filters.sourceFile &&
           !filters.modifiedOnly &&
           !filters.pendingRestart &&
+          !filters.driftedOnly &&
           filters.readOnly === undefined &&
           !filters.visibility;
         const clearedPendingKeys = new Set(
@@ -642,6 +656,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       visibility,
       accessFilter,
       pendingRestartOnly,
+      driftedOnly,
       matchesActiveEntryFilters,
     ],
   );
@@ -768,6 +783,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setVisibility("");
     setAccessFilter("all");
     setPendingRestartOnly(false);
+    setDriftedOnly(false);
     void load({
       query: "",
       category: "",
@@ -776,6 +792,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       visibility: "",
       accessFilter: "all",
       pendingRestartOnly: false,
+      driftedOnly: false,
     });
   }, [load]);
 
@@ -791,9 +808,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
           (!visibility || e.visibility === visibility) &&
           (accessFilter === "all" ||
             (accessFilter === "readonly" ? e.readOnly === true : e.readOnly !== true)) &&
-          (!pendingRestartOnly || e.pendingRestart === true),
+          (!pendingRestartOnly || e.pendingRestart === true) &&
+          (!driftedOnly || e.inMemoryDrift === true),
       ),
-    [entries, modifiedOnly, visibility, accessFilter, pendingRestartOnly],
+    [entries, modifiedOnly, visibility, accessFilter, pendingRestartOnly, driftedOnly],
   );
 
   // Bulk reset selection (#9655): only visible, modified, writable entries can be selected.
@@ -966,6 +984,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       accessFilter,
       modifiedOnly,
       pendingRestartOnly,
+      driftedOnly,
       key: selected?.key ?? pendingDeepLinkKeyRef.current,
     });
   }, [
@@ -976,6 +995,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     accessFilter,
     modifiedOnly,
     pendingRestartOnly,
+    driftedOnly,
     selected?.key,
     // Settlement matters: a suppressed deep-link failure clears the pending
     // key ref without any other dep changing, so the loading flip is what
@@ -1577,6 +1597,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
       if (pendingRestartOnly) {
         filters.pendingRestart = true;
       }
+      if (driftedOnly) {
+        filters.driftedOnly = true;
+      }
       if (accessFilter !== "all") {
         filters.readOnly = accessFilter === "readonly";
       }
@@ -1607,6 +1630,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     sourceFile,
     modifiedOnly,
     pendingRestartOnly,
+    driftedOnly,
     accessFilter,
     visibility,
     exportFormat,
@@ -2726,6 +2750,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         modifiedOnly={modifiedOnly}
         accessFilter={accessFilter}
         pendingRestartOnly={pendingRestartOnly}
+        driftedOnly={driftedOnly}
         facets={facets}
         categoryOptions={categoryOptions}
         sourceFileOptions={sourceFileOptions}
@@ -2759,6 +2784,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
         onPendingRestartOnlyChange={(nextPendingRestartOnly) => {
           setPendingRestartOnly(nextPendingRestartOnly);
           void load({ pendingRestartOnly: nextPendingRestartOnly });
+        }}
+        onDriftedOnlyChange={(nextDriftedOnly) => {
+          setDriftedOnly(nextDriftedOnly);
+          void load({ driftedOnly: nextDriftedOnly });
         }}
         onClearFilters={clearFilters}
         onSearchSubmit={() => {
@@ -2902,6 +2931,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
             visibility,
             accessFilter,
             pendingRestartOnly ? "1" : "0",
+            driftedOnly ? "1" : "0",
           ].join("|")}
         />
       )}

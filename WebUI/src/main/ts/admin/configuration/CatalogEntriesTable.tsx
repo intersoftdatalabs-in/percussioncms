@@ -286,6 +286,28 @@ export function CatalogEntriesTable({
                         {message(ADMIN_MSG.CONFIG_READ_ONLY)}
                       </span>
                     )}
+                    {/* Live in-memory vs on-disk drift badge (#9838): the running value
+                        differs from the value currently written in server.properties. */}
+                    {entry.inMemoryDrift === true && (
+                      <span
+                        data-testid={`config-drift-badge-${key}`}
+                        title={message(ADMIN_MSG.CONFIG_DRIFT_BADGE_HINT)}
+                        style={{
+                          display: "inline-block",
+                          marginTop: 2,
+                          marginLeft: 4,
+                          padding: "1px 8px",
+                          borderRadius: 999,
+                          border: "1px solid #fca5a5",
+                          background: "#fef2f2",
+                          color: "#b91c1c",
+                          fontSize: 11,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {message(ADMIN_MSG.CONFIG_DRIFT_BADGE)}
+                      </span>
+                    )}
                   </>
                 ),
               },

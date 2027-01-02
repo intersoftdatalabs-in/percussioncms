@@ -8356,4 +8356,71 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       await request.delete(deleteUrl, { headers: adminBasicAuthHeaders() });
     }
   });
+
+  test("live in-memory vs on-disk drift comparison, Drifted only filter, and driftedOnly API filter (#9838)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // bindPort is a server.properties key: the detail panel renders the live vs on-disk
+    // comparison for it. On the QA cell the running JVM loaded the same file it reads on
+    // disk, so no hand-edit drift exists — assert the comparison rows render and the
+    // on-disk value is present (the exact drift state stays server data).
+    await page.getByTestId("config-search-input").fill("bindPort");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-current")).toBeVisible();
+    await expect(page.getByTestId("config-detail-on-disk")).toBeVisible();
+    const onDiskText = (await page.getByTestId("config-detail-on-disk").textContent()) ?? "";
+    expect(onDiskText.trim().length).toBeGreaterThan(0);
+    const driftText = (await page.getByTestId("config-detail-drift").textContent()) ?? "";
+    expect(driftText).toMatch(/In sync|Drifted/);
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9838-drift-comparison.png",
+      ),
+    });
+
+    // The Drifted from disk only toggle is a server-side filter: toggling it adds
+    // driftedOnly=1 to the URL and reloads the catalog through ?driftedOnly=true.
+    await page.getByTestId("config-drifted-only").check();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("driftedOnly"), {
+        timeout: 10_000,
+      })
+      .toBe("1");
+    await settleConfigurationCatalogNetwork(page);
+
+    // API proof: the endpoint accepts driftedOnly=true and only returns entries flagged
+    // inMemoryDrift=true (an empty list is valid on a cell with no hand-edited drift).
+    const api = await page.evaluate(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog?driftedOnly=true`,
+        { headers: { Accept: "application/json" } },
+      );
+      const body = JSON.parse(await response.text());
+      const entries = Array.isArray(body)
+        ? body
+        : body.ConfigurationCatalogEntry || body.entries || [];
+      return {
+        status: response.status,
+        count: entries.length,
+        allDrifted: entries.every((entry) => entry.inMemoryDrift === true),
+      };
+    }, BASE_URL);
+    expect(api.status).toBe(200);
+    expect(api.allDrifted).toBe(true);
+
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
 });

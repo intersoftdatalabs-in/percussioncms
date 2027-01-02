@@ -48,6 +48,7 @@ public class ConfigurationCatalogFacets {
   private int readOnlyCount;
   private int writableCount;
   private Boolean canEdit;
+  private int inMemoryDriftCount;
 
   public ConfigurationCatalogFacets() {}
 
@@ -137,5 +138,21 @@ public class ConfigurationCatalogFacets {
 
   public void setCanEdit(Boolean canEdit) {
     this.canEdit = canEdit;
+  }
+
+  /**
+   * Visible {@code server.properties} entries whose live in-memory value differs from the value
+   * currently on disk (#9838). Drives the count shown next to the **Drifted only** filter toggle.
+   */
+  @Schema(
+      description =
+          "Visible server.properties entries whose in-memory value differs from the on-disk value"
+              + " (#9838)")
+  public int getInMemoryDriftCount() {
+    return inMemoryDriftCount;
+  }
+
+  public void setInMemoryDriftCount(int inMemoryDriftCount) {
+    this.inMemoryDriftCount = inMemoryDriftCount;
   }
 }
