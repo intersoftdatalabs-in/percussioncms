@@ -19,6 +19,7 @@ import React from "react";
 import type {
   ConfigurationCatalogBackupCompare,
   ConfigurationCatalogEntry,
+  ConfigurationCatalogExportFormat,
   ConfigurationCatalogHistoryEntry,
 } from "../../api/configcatalog";
 import { message } from "../../i18n/message";
@@ -155,7 +156,16 @@ export interface CatalogDetailPanelProps {
   compareResult?: ConfigurationCatalogBackupCompare | null;
   /** Backup id whose redacted export download is in flight (#9796), or {@code null}. */
   exportingBackupId?: string | null;
-  onDownloadBackup?: (entry: ConfigurationCatalogHistoryEntry) => void | Promise<void>;
+  /**
+   * Backup-snapshot download format (#9907): the format picker's current value (json default
+   * keeps the #9796 behavior). One format for the whole history table.
+   */
+  backupDownloadFormat?: ConfigurationCatalogExportFormat;
+  onBackupDownloadFormatChange?: (format: ConfigurationCatalogExportFormat) => void;
+  onDownloadBackup?: (
+    entry: ConfigurationCatalogHistoryEntry,
+    format: ConfigurationCatalogExportFormat,
+  ) => void | Promise<void>;
   backupExportError?: string | null;
   backupExportSuccess?: string | null;
   /**
@@ -217,6 +227,8 @@ export function CatalogDetailPanel({
   compareError = null,
   compareResult = null,
   exportingBackupId = null,
+  backupDownloadFormat = "json",
+  onBackupDownloadFormatChange,
   onDownloadBackup,
   backupExportError = null,
   backupExportSuccess = null,
@@ -629,6 +641,32 @@ export function CatalogDetailPanel({
               {message(ADMIN_MSG.CONFIG_HISTORY_EMPTY)}
             </p>
           )}
+          {onDownloadBackup && historyEntries.length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <label
+                htmlFor="perc-config-history-download-format"
+                style={{ display: "block", fontSize: 12 }}
+              >
+                {message(ADMIN_MSG.CONFIG_EXPORT_FORMAT_LABEL)}
+              </label>
+              <select
+                id="perc-config-history-download-format"
+                data-testid="config-history-download-format"
+                style={inputStyle}
+                value={backupDownloadFormat}
+                disabled={exportingBackupId != null}
+                onChange={(e) =>
+                  onBackupDownloadFormatChange?.(
+                    e.target.value as ConfigurationCatalogExportFormat,
+                  )
+                }
+              >
+                <option value="json">JSON</option>
+                <option value="csv">CSV</option>
+                <option value="properties">.properties</option>
+              </select>
+            </div>
+          )}
           {!historyLoading && historyEntries.length > 0 && (
             <SimpleCatalogTable
               tableTestId="config-history-table"
@@ -691,7 +729,7 @@ export function CatalogDetailPanel({
                               disabled={
                                 exportingBackupId != null || !entry.backupId || entryReadOnly
                               }
-                              onClick={() => onDownloadBackup(entry)}
+                              onClick={() => onDownloadBackup(entry, backupDownloadFormat)}
                             >
                               {exportingBackupId === entry.backupId
                                 ? message(ADMIN_MSG.CONFIG_HISTORY_DOWNLOADING)
