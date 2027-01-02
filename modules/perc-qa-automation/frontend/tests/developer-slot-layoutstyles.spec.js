@@ -29,11 +29,11 @@
  * QA mode: perc-devctl qa-up → qa-health → TEST_CMS_URL → test:surface → qa-down.
  */
 
-const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { confirmDeveloperCatalogDelete } = require("./helpers/developer-catalog-confirm");
 const { catalogOpenByExactName } = require("./helpers/developer-catalog-selectors");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 function developerSlotsUrl() {
   const q = new URLSearchParams({
@@ -260,19 +260,7 @@ test.describe("Developer slot layout & styles (#9922)", () => {
     await expect(itemclass(page)).toHaveValue("qa9922item");
 
     // C5 proof capture: Layout & Styles tab with persisted values after reload.
-    await page.screenshot({
-      path: path.join(
-        __dirname,
-        "..",
-        "..",
-        "..",
-        "..",
-        "docs",
-        "ai-generated",
-        "proofs",
-        "issue-9922-slot-layoutstyles.png",
-      ),
-    });
+    await proofScreenshot(page, "issue-9922-slot-layoutstyles.png");
 
     // Leaving the tab untouched omits layout/styles on a properties-only save.
     // The slot label lives on the General tab; switching there leaves the
