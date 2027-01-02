@@ -222,6 +222,49 @@ public interface IConfigurationCatalogAdaptor {
   }
 
   /**
+   * Redacted CSV import with the same dry-run diff and explicit apply ({@code POST
+   * /configcatalog/import} with a {@code text/csv} body, #9907). The text is parsed by {@link
+   * ConfigurationCatalogCsvParser} into the JSON-pipeline request and delegated to {@link
+   * #importEntries(ConfigurationCatalogImportRequest)}, so validation, masked-secret skipping,
+   * backups, audit, and rollback semantics are identical to a JSON import of the same entries —
+   * including the per-file write lock and (once the sibling optimistic-concurrency slice lands)
+   * its token checks, which run inside {@code importEntries}. Implementations should override this
+   * to run the fail-closed Admin check <em>before</em> parsing (the default parses first); the
+   * production sitemanage adaptor does.
+   *
+   * @param csvText the raw {@code text/csv} payload (export-shaped table with a header row
+   *     carrying {@code key} and {@code currentValue})
+   * @param dryRun {@code true} (also the default when {@code null}) for a preview-only diff;
+   *     {@code false} applies after review
+   * @return typed per-key diff/validation rows and summary counts, never {@code null}
+   */
+  default ConfigurationCatalogImportResult importCsv(String csvText, Boolean dryRun) {
+    return importCsv(csvText, dryRun, null);
+  }
+
+  /**
+   * Selective CSV import (#9907, mirroring #9703): identical to {@link #importCsv(String, Boolean)}
+   * except the parsed request carries {@code selectedKeys} (repeated or comma-separated {@code
+   * ?selectedKeys=} query values flattened by the resource). A {@code null} list keeps the legacy
+   * all-or-nothing apply; a non-null list (possibly empty) applies only those keys and lets
+   * unselected invalid/unknown rows pass, exactly as {@link
+   * #importEntries(ConfigurationCatalogImportRequest)} documents. Implementations should override
+   * this to run the fail-closed Admin check <em>before</em> parsing (the default parses first);
+   * the production sitemanage adaptor does.
+   *
+   * @param csvText the raw {@code text/csv} payload
+   * @param dryRun {@code true} (also the default when {@code null}) for a preview-only diff;
+   *     {@code false} applies after review
+   * @param selectedKeys optional explicit key selection; {@code null} = legacy all-or-nothing
+   * @return typed per-key diff/validation rows and summary counts, never {@code null}
+   */
+  default ConfigurationCatalogImportResult importCsv(
+      String csvText, Boolean dryRun, List<String> selectedKeys) {
+    return importEntries(
+        ConfigurationCatalogCsvParser.toImportRequest(csvText, dryRun, selectedKeys));
+  }
+
+  /**
    * @param key exact catalog key (case-sensitive)
    * @return the entry, or {@code null} when the key is not in the Server/JVM catalog
    */

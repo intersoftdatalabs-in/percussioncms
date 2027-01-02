@@ -530,12 +530,15 @@ Choose **Backup history** in a key's detail panel to inspect every managed backu
   Comparing a snapshot against itself reports that no catalog keys differ.
   Programmatically: `GET /services/configcatalog/{key}/history/compare?fromBackupId=<id>&toBackupId=<id>`
   (both backup IDs are required; a missing ID is HTTP 400).
-- **Download (redacted) (#9796).** Each history row also offers **Download
-  (redacted)**, which downloads that single snapshot — every writable key in the
+- **Download (redacted) (#9796, format picker #9907).** Each history row also offers
+  **Download (redacted)**, which downloads that single snapshot — every writable key in the
   snapshot's source file, valued as stored in the snapshot — before retention
-  pruning drops it. The UI downloads the JSON envelope (`schemaVersion`,
+  pruning drops it. The **Export format** picker above the history table chooses
+  the download format — JSON (the default), CSV, or `.properties` — and every row's
+  download uses the picked format. The JSON form is the envelope (`schemaVersion`,
   `exportedAt`, `key`, `sourceFile`, `backupId`, `timestamp`, and `entries`
-  valued as of the snapshot). Programmatically the same snapshot is available as
+  valued as of the snapshot); CSV and `.properties` download the same redacted
+  table/text renderings as the catalog export. Programmatically the same snapshot is available as
   `GET /services/configcatalog/{key}/history/{backupId}/export?format=json|csv|properties`,
   where `csv` is the redacted catalog-export table and `properties` is Java
   `.properties` text (`key=value` per line). Downloading writes nothing.
@@ -655,12 +658,13 @@ default when `format` is omitted).
 
 ## Importing a redacted snapshot (#9120)
 
-Choose **Import** in the toolbar, paste a redacted export — JSON or `.properties` (or pick the
-downloaded `.json`/`.properties` file) — and choose
+Choose **Import** in the toolbar, paste a redacted export — JSON, `.properties`, or CSV (or pick the
+downloaded `.json`/`.properties`/`.csv` file) — and choose
 **Preview diff** to safely move a configuration snapshot from another environment onto this server.
-A redacted `.properties` export (`format=properties`, #9558) can be pasted or chosen instead —
-the panel detects JSON vs `.properties` automatically (#9561) and both formats run through the
-identical preview/apply pipeline below:
+A redacted `.properties` export (`format=properties`, #9558) or CSV export (`format=csv`, #9558)
+can be pasted or chosen instead —
+the panel detects JSON vs `.properties` vs CSV automatically (#9561, #9907) and all three formats
+run through the identical preview/apply pipeline below:
 
 - **Preview is always a dry run.** The server validates every key against the catalog and returns a
   typed per-key diff table — key, source file, current value, proposed value, status
@@ -698,7 +702,7 @@ identical preview/apply pipeline below:
   audit-logs each change with masked old/new values, and reloads the catalog with the new live
   values. Via the REST API, the selection is the optional `selectedKeys` list on the JSON import
   request body, or repeated/comma-separated `?selectedKeys=` query parameters on the
-  `.properties` import; omitting it keeps the legacy all-or-nothing apply, and the result reports
+  `.properties` and CSV imports; omitting it keeps the legacy all-or-nothing apply, and the result reports
   `selectedCount`/`excludedCount` with a per-row `selected` flag.
 - **Restart-required keys raise the pending-restart banner.** Applying a change to a
   *Restart required* key marks it *Pending restart* until the CMS is restarted; live-reload keys
@@ -729,6 +733,36 @@ identical preview/apply pipeline below:
   below the server's request-header limit and carries keys containing `:` (dynamic logger
   keys) verbatim. The older raw-text form `POST /services/configcatalog/import?dryRun=true|false`
   with `Content-Type: text/plain` (repeatable `?selectedKeys=<key>` for a selective apply)
+  remains available for unconditional applies; it no longer accepts `expectedTokens` query
+  parameters (any sent are ignored).
+- **CSV import (#9907).** CSV text is the RFC 4180 table produced by
+  `GET /services/configcatalog/export?format=csv` (#9558): a header row plus one record per
+  entry. The header row must carry `key` and `currentValue` columns (in any order, matched
+  case-insensitively); every other export column (`displayName`, `description`, `category`,
+  `sourceFile`, `dataType`, `defaultValue`, the boolean flags, and so on) is parsed and ignored,
+  so a spreadsheet-edited export re-imports cleanly — quoted values may contain commas, doubled
+  quotes (`""`), and embedded line breaks in ignored columns. Only the `key` and `currentValue`
+  columns are consumed: each entry's `currentValue` is its proposed value, fed into the exact
+  same dry-run diff as JSON (unknown keys are `UNKNOWN_KEY`, differing read-only values are
+  `INVALID`, blank/masked secrets are `SKIPPED_SECRET`, and an apply backs up, writes atomically,
+  audit-logs masked changes, and marks restart-required keys pending restart). The
+  spreadsheet-formula neutralization the CSV export applies (a `'` text marker prefixed to
+  values starting with `=`, `+`, `-`, `@`, a tab, or a carriage return) is reversed on import, so
+  an exported value round-trips byte-for-byte. Payloads are rejected with HTTP 400 before any
+  write when they are empty (header only or no records), exceed 1 MiB, contain raw NUL, repeat a
+  key, miss the required header columns, repeat a header column, carry a record whose field count
+  differs from the header row, or have an unterminated quoted field or characters after a closing
+  quote. Line breaks inside quoted fields are ordinary CSV structure (some real values, such as
+  multi-line function bodies, contain them) and are judged by the same typed per-row validation
+  as a JSON import. Error messages never echo payload values. Via the REST API, the WebUI sends
+  the CSV text in a JSON body to `POST /services/configcatalog/import-csv` with
+  `{ "csvText": "<csv lines>", "dryRun": true, "selectedKeys": [...],
+  "expectedTokens": { "<key>": "<token>" } }` (`dryRun` defaults to `true`; omit
+  `selectedKeys` for a legacy all-or-nothing apply, #9703, and omit `expectedTokens` for the
+  legacy unconditional apply; a stale expectation on apply is HTTP 409 with nothing written,
+  #9905 — tokens ride in the body, never the URL, exactly as on the `.properties` JSON-body
+  endpoint above). The older raw form `POST /services/configcatalog/import?dryRun=true|false`
+  with `Content-Type: text/csv` (repeatable `?selectedKeys=<key>` for a selective apply)
   remains available for unconditional applies; it no longer accepts `expectedTokens` query
   parameters (any sent are ignored).
 
@@ -1846,6 +1880,26 @@ REST (secrets masked in every response):
   unconditional applies (repeatable `?selectedKeys=<key>` for a selective apply). It no longer
   accepts `expectedTokens` query parameters; use the JSON-body endpoint for OCC-protected
   applies.
+- `POST /services/configcatalog/import-csv` with a JSON body
+  `{ "csvText": "<csv lines>", "dryRun": true|false, "selectedKeys": [...],
+  "expectedTokens": { "<key>": "<token>" } }` (#9907) — **Admin only** (HTTP 403 before parsing
+  for non-Admins). One record per entry under a header row carrying `key` and `currentValue`
+  inside `csvText`, as produced by `export?format=csv` (#9558); RFC 4180 quoting is honored,
+  extra columns are ignored, and the export's spreadsheet-formula neutralization markers are
+  reversed so values round-trip. The response is the same typed diff result as the JSON mode
+  (`dryRun` defaults to `true` and never modifies files; `dryRun=false` applies valid changes
+  atomically after backup, skipping masked secret sentinels). `selectedKeys` restricts the
+  apply to those keys (#9703); the optional `expectedTokens` map echoes preview concurrency
+  tokens in the request **body** so a stale apply is HTTP 409 with nothing written (#9905) —
+  tokens are never sent in the URL, exactly as on `/import-properties`. Empty/header-only,
+  oversized (> 1 MiB), duplicate-key, NUL-bearing, missing/duplicate-header-column,
+  wrong-field-count, and malformed-quoting payloads are HTTP 400 with nothing written.
+- `POST /services/configcatalog/import?dryRun=true|false` with a raw CSV body
+  (`Content-Type: text/csv`; #9907) — the legacy raw-text form of the endpoint above, kept for
+  unconditional applies (repeatable `?selectedKeys=<key>` for a selective apply, #9703). It no
+  longer accepts `expectedTokens` query parameters; use the JSON-body endpoint for
+  OCC-protected applies. The same payload rules as the JSON-body form apply (header row,
+  RFC 4180 quoting, formula-marker reversal, and the HTTP 400 conditions above).
 
 Unknown keys return 404; callers without the role return 403 before any
 key lookup.

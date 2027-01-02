@@ -36,6 +36,7 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
 import com.percussion.rest.configcatalog.ConfigurationCatalogPendingRestartClearRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogPendingRestartClearResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogPendingRestartEntry;
+import com.percussion.rest.configcatalog.ConfigurationCatalogCsvParser;
 import com.percussion.rest.configcatalog.ConfigurationCatalogPropertiesParser;
 import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiff;
 import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiffRow;
@@ -1035,6 +1036,36 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     return importEntries(
         ConfigurationCatalogPropertiesParser.toImportRequest(
             propertiesText, dryRun, selectedKeys, expectedTokens));
+  }
+
+  /**
+   * {@code text/csv} import (#9907): Admin-only and fail-closed like {@link #importEntries} — the
+   * RBAC check runs before the text is parsed, so a non-Admin caller always gets 403 and can never
+   * probe payload shape. The parsed entries (see {@link ConfigurationCatalogCsvParser}, which
+   * rejects NUL/control injection, duplicate keys, malformed quoting, wrong field counts, and
+   * oversized payloads) then flow through the exact JSON pipeline: unknown keys and read-only-key
+   * changes become typed diff rows, masked secrets are skipped, and an apply backs up, writes
+   * atomically, audits masked changes, and marks pending restart. Routing CSV through {@link
+   * #importEntries} (rather than a parallel pipeline) is what keeps its conflict behavior composed
+   * with the JSON/{@code .properties} paths when sibling slices extend that pipeline.
+   */
+  @Override
+  public ConfigurationCatalogImportResult importCsv(String csvText, Boolean dryRun) {
+    return importCsv(csvText, dryRun, null);
+  }
+
+  /**
+   * Selective CSV import (#9907): same fail-closed RBAC-before-parse contract as {@link
+   * #importCsv(String, Boolean)}; the parsed request additionally carries {@code selectedKeys}
+   * ({@code null} = legacy all-or-nothing, non-null = apply only those keys with cross-key
+   * validation over the combined post-import state, exactly as the JSON path).
+   */
+  @Override
+  public ConfigurationCatalogImportResult importCsv(
+      String csvText, Boolean dryRun, List<String> selectedKeys) {
+    requireWriteAccess();
+    return importEntries(
+        ConfigurationCatalogCsvParser.toImportRequest(csvText, dryRun, selectedKeys));
   }
 
   /** Default a blank schema version and reject any unsupported published schema. */

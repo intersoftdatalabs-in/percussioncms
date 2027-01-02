@@ -5498,6 +5498,233 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
+  test("Admin previews/applies a CSV import and picks backup download formats (#9907)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Read the live responseCloseDelay value so the CSV import proposes a real live-reload
+    // change (never a restart-required key, so the cell stays clean).
+    const readEntry = async (key) => {
+      const res = await page.request.get(`${BASE_URL}/Rhythmyx/services/configcatalog/${key}`);
+      expect(res.ok()).toBeTruthy();
+      const body = await res.json();
+      return body.ConfigurationCatalogEntry ?? body;
+    };
+    const currentDelay = String(
+      (await readEntry("responseCloseDelay")).currentValue ?? "10",
+    );
+    const proposedDelay = currentDelay === "25" ? "30" : "25";
+
+    // 1. API contract: POST text/csv (quoted comma in an ignored description column) returns
+    //    the JSON-mode typed rows and never mutates the live value on a dry run.
+    const apiDryRun = await page.evaluate(
+      async ({ baseUrl, text }) => {
+        const meta = (name) =>
+          document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+        const token =
+          (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+        const headers = { Accept: "application/json", "Content-Type": "text/csv" };
+        if (token) {
+          headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+        }
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/import?dryRun=true`,
+          { method: "POST", headers, body: text },
+        );
+        return { status: response.status, body: await response.json() };
+      },
+      {
+        baseUrl: BASE_URL,
+        text:
+          "key,currentValue,description\r\n" +
+          `responseCloseDelay,${proposedDelay},"delay, in ms"\r\n` +
+          "auth.mail.password,********,mail password\r\n" +
+          "no.such.key,x,unknown\r\n",
+      },
+    );
+    expect(apiDryRun.status).toBe(200);
+    const apiResult = apiDryRun.body.ConfigurationCatalogImportResult ?? apiDryRun.body;
+    const apiRows = Object.fromEntries((apiResult.rows ?? []).map((r) => [r.key, r.status]));
+    expect(apiRows.responseCloseDelay).toBe("CHANGED");
+    expect(apiRows["auth.mail.password"]).toBe("SKIPPED_SECRET");
+    expect(apiRows["no.such.key"]).toBe("UNKNOWN_KEY");
+    expect(String((await readEntry("responseCloseDelay")).currentValue)).toBe(currentDelay);
+
+    // Malformed CSV (duplicate keys) is a clean 400 with nothing written.
+    const malformed = await page.evaluate(
+      async ({ baseUrl }) => {
+        const meta = (name) =>
+          document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+        const token =
+          (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+        const headers = { Accept: "application/json", "Content-Type": "text/csv" };
+        if (token) {
+          headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+        }
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/import?dryRun=true`,
+          {
+            method: "POST",
+            headers,
+            body: "key,currentValue\nbindPort,8080\nbindPort,9092\n",
+          },
+        );
+        return response.status;
+      },
+      { baseUrl: BASE_URL },
+    );
+    expect(malformed).toBe(400);
+
+    // Round-trip: the live CSV export re-imports as a dry run with the exported row UNCHANGED.
+    const exportResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/export?format=csv`,
+    );
+    expect(exportResponse.ok()).toBeTruthy();
+    const exportedCsv = await exportResponse.text();
+    expect(exportedCsv).toContain("key,displayName");
+    expect(exportedCsv).toContain("responseCloseDelay");
+    const roundTrip = await page.evaluate(
+      async ({ baseUrl, text }) => {
+        const meta = (name) =>
+          document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+        const token =
+          (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+        const headers = { Accept: "application/json", "Content-Type": "text/csv" };
+        if (token) {
+          headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+        }
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/import?dryRun=true`,
+          { method: "POST", headers, body: text },
+        );
+        return { status: response.status, body: await response.json() };
+      },
+      { baseUrl: BASE_URL, text: exportedCsv },
+    );
+    expect(roundTrip.status).toBe(200);
+    const roundTripResult =
+      roundTrip.body.ConfigurationCatalogImportResult ?? roundTrip.body;
+    const roundTripRows = Object.fromEntries(
+      (roundTripResult.rows ?? []).map((r) => [r.key, r.status]),
+    );
+    expect(roundTripRows.responseCloseDelay).toBe("UNCHANGED");
+
+    // 2. UI: paste CSV, preview the diff, apply with confirmation.
+    await page.getByTestId("config-import-button").click();
+    await expect(page.getByTestId("config-import-panel")).toBeVisible();
+    await page
+      .getByTestId("config-import-textarea")
+      .fill(
+        "key,currentValue\n" +
+          `responseCloseDelay,${proposedDelay}\n` +
+          "auth.mail.password,********\n",
+      );
+    await page.getByTestId("config-import-preview-button").click();
+    await expect(page.getByTestId("config-import-status-responseCloseDelay")).toContainText(
+      "CHANGED",
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId("config-import-status-auth.mail.password")).toContainText(
+      "SKIPPED_SECRET",
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9907-config-csv-import.png",
+      ),
+    });
+    await page.getByTestId("config-import-apply-button").click();
+    await expect(page.getByTestId("config-import-confirm-hint")).toBeVisible();
+    await page.getByTestId("config-import-confirm-button").click();
+    await expect(page.getByTestId("config-import-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-import-backups")).toContainText(".bak.");
+    await page.getByTestId("config-import-close").click();
+    expect(String((await readEntry("responseCloseDelay")).currentValue)).toBe(proposedDelay);
+
+    // 3. Backup snapshot format picker: CSV and .properties downloads use the picked format.
+    await page.getByTestId("config-search-input").fill("responseCloseDelay");
+    await page.getByTestId("config-refresh").click();
+    await page.getByTestId("config-inspect-responseCloseDelay").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-history-button").click();
+    await expect(page.getByTestId("config-history-table")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-history-download-format").selectOption("csv");
+    const snapshotId = await page.evaluate(
+      async ({ baseUrl, backupValue }) => {
+        const meta = (name) =>
+          document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+        const token =
+          (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+        const headers = { Accept: "application/json" };
+        if (token) {
+          headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+        }
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay/history`,
+          { headers },
+        );
+        const body = JSON.parse(await response.text());
+        const entries = Array.isArray(body)
+          ? body
+          : (Object.values(body).find((v) => Array.isArray(v)) ?? []);
+        return (
+          entries.find((e) => String(e.backupValue) === backupValue)?.backupId || null
+        );
+      },
+      { baseUrl: BASE_URL, backupValue: currentDelay },
+    );
+    expect(snapshotId, "a snapshot holding the pre-import value must exist").toBeTruthy();
+
+    const csvDownloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+    await page.getByTestId(`config-history-download-${snapshotId}`).click();
+    const csvDownload = await csvDownloadPromise;
+    expect(csvDownload.suggestedFilename()).toBe(
+      `configuration-catalog-backup-${snapshotId}.csv`,
+    );
+    const csvText = fs.readFileSync(await csvDownload.path(), "utf8");
+    expect(csvText).toContain("key,displayName");
+    expect(csvText).toContain("responseCloseDelay");
+    await expect(page.getByTestId("config-history-download-ok")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("config-history-download-format").selectOption("properties");
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9907-backup-format-picker.png",
+      ),
+    });
+    const propsDownloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+    await page.getByTestId(`config-history-download-${snapshotId}`).click();
+    const propsDownload = await propsDownloadPromise;
+    expect(propsDownload.suggestedFilename()).toBe(
+      `configuration-catalog-backup-${snapshotId}.properties`,
+    );
+    const propsText = fs.readFileSync(await propsDownload.path(), "utf8");
+    expect(propsText).toContain(`responseCloseDelay=${currentDelay}`);
+
+    // 4. Restore the cell by rolling back the import backup from the UI.
+    await page.getByTestId("config-rollback-button").click();
+    await expect(page.getByTestId("config-rollback-confirm")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-rollback-confirm-ok").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-edit-input")).toHaveValue(currentDelay, {
+      timeout: 20_000,
+    });
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
+
   test("history diffs for secret entries render masked only (#9121)", async ({ page }) => {
     // Deterministic intercept: feed raw secret values on the wire — the client must
     // re-mask them (defense in depth) so they can never render in the diff drawer.

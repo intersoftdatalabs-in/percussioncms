@@ -677,6 +677,86 @@ public class ConfigurationCatalogResource {
   }
 
   /**
+   * Redacted CSV import (#9907). Same {@code /import} path and pipeline as the JSON and {@code
+   * .properties} imports above; the media type is the format signal — {@code Content-Type:
+   * text/csv} with a raw RFC 4180 body (header row plus one record per entry, as produced by a
+   * {@code format=csv} export, #9558) instead of the JSON envelope. {@code dryRun} is a query
+   * parameter on this mode (default {@code true}); the adaptor runs the fail-closed Admin check
+   * before parsing, so non-Admin callers always receive 403 exactly as on the other paths.
+   * Malformed or oversized payloads are 400 and never modify a file.
+   */
+  @POST
+  @Path("/import")
+  @Consumes({"text/csv"})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Import a redacted configuration catalog CSV text (dry-run, then apply)",
+      description =
+          "Admin only. Consumes a raw RFC 4180 CSV payload (text/csv; header row carrying key"
+              + " and currentValue columns, one record per entry, as produced by a format=csv"
+              + " export) and feeds the identical typed diff/validation pipeline as the JSON"
+              + " import: per-key rows (key, sourceFile, currentValue, proposedValue, status,"
+              + " restartRequired, validationError, selected), masked-secret skipping, and (only"
+              + " with dryRun=false) backup, atomic apply, masked audit, and pending-restart"
+              + " recording. dryRun is the ?dryRun= query parameter and defaults to true. The"
+              + " optional ?selectedKeys= query parameter (#9703, repeatable; comma-separated"
+              + " values also accepted) restricts a dryRun=false apply to exactly those keys —"
+              + " unselected INVALID/UNKNOWN_KEY rows do not block it and cross-key validation"
+              + " uses the combined post-import state (current values plus selected rows only);"
+              + " absent keeps the legacy all-or-nothing apply. Spreadsheet formula-neutralization"
+              + " markers emitted by the CSV export are reversed on import so exported values"
+              + " round-trip. Duplicate keys, malformed quoting, wrong field counts, NUL,"
+              + " missing header columns, and oversized payloads are 400 with nothing written;"
+              + " line breaks inside quoted fields parse as ordinary CSV structure and are judged"
+              + " by the same typed per-row validation as JSON. Non-Admin callers get 403 before"
+              + " parsing.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (diff rows, or applied result when dryRun=false)",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogImportResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid payload or invalid entries"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Import failed")
+      })
+  public ConfigurationCatalogImportResult importCatalogCsv(
+      @Parameter(
+              description =
+                  "true (default when absent) computes the diff without writing; false applies"
+                      + " the valid changes after backup")
+          @QueryParam("dryRun")
+          String dryRun,
+      @Parameter(
+              description =
+                  "Optional selective-apply keys (#9703): repeatable ?selectedKeys=key, with"
+                      + " comma-separated values also accepted. Absent keeps the legacy"
+                      + " all-or-nothing apply; present applies only those keys")
+          @QueryParam("selectedKeys")
+          List<String> selectedKeys,
+      @Context UriInfo uriInfo,
+      @Parameter(description = "Raw CSV payload (header row plus one record per entry)")
+          String csvText) {
+    try {
+      // Strict string parsing (mirrors the .properties mode, #9561 review): only an explicit,
+      // valid false may enable writes; anything else malformed is 400 here, before the adaptor
+      // (and any write) is reached.
+      Boolean dryRunFlag = parseOptionalBoolean(dryRun, "dryRun");
+      return normalizeImportResult(
+          requireAdaptor()
+              .importCsv(csvText, dryRunFlag, flattenSelectedKeys(selectedKeys, uriInfo)));
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Flatten {@code ?selectedKeys=} values (#9703): repeated parameters are collected by CXF into
    * the list, and each value may itself be comma-separated ({@code ?selectedKeys=a,b}). Presence
    * is decided by {@link UriInfo#getQueryParameters()} when available, because CXF injects an
@@ -687,6 +767,14 @@ public class ConfigurationCatalogResource {
    * while blank/duplicate/absent-from-payload validation stays in the adaptor (400 there, after
    * the fail-closed Admin check). Direct unit-test calls pass a {@code null} {@link UriInfo} and
    * fall back to the list's own null-ness.
+   *
+   * <p>Explicit empty selection (#9941): repeated parameters cannot encode an empty list, so the
+   * WebUI client sends `selectedKeys=[]` as one blank {@code ?selectedKeys=} occurrence. When
+   * the flattened tokens are exactly that single blank token, decode it as an empty (non-null)
+   * list — the adaptor's explicit selection of nothing (applies zero keys, {@code selectedCount}
+   * 0) — instead of widening it to legacy all-or-nothing or rejecting it as a blank key. Any
+   * other blank token (e.g. {@code ?selectedKeys=,bindPort}) stays in the list so the adaptor
+   * still rejects it 400.
    */
   private static List<String> flattenSelectedKeys(List<String> selectedKeys, UriInfo uriInfo) {
     boolean present =
@@ -708,6 +796,10 @@ public class ConfigurationCatalogResource {
       for (String token : value.split(",", -1)) {
         flattened.add(token.trim());
       }
+    }
+    // Explicit-empty sentinel (#9941): sole blank token == ?selectedKeys= with no selection.
+    if (flattened.size() == 1 && flattened.get(0) != null && flattened.get(0).isEmpty()) {
+      return List.of();
     }
     return flattened;
   }
@@ -783,7 +875,7 @@ public class ConfigurationCatalogResource {
     }
   }
 
-  /** Null-result guard plus null-collection normalization shared by both import modes (#9561). */
+  /** Null-result guard plus null-collection normalization shared by all import modes (#9561). */
   private static ConfigurationCatalogImportResult normalizeImportResult(
       ConfigurationCatalogImportResult result) {
     if (result == null) {

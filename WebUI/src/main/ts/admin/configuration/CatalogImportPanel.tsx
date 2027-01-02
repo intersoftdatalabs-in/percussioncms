@@ -53,8 +53,8 @@ export interface CatalogImportPanelProps {
 }
 
 /**
- * Redacted export import panel (#9120 JSON, #9561 .properties): paste or pick JSON or
- * .properties text, preview the dry-run diff table,
+ * Redacted export import panel (#9120 JSON, #9561 .properties, #9907 CSV): paste or pick JSON,
+ * .properties, or CSV text, preview the dry-run diff table,
  * then apply with explicit confirmation. Extracted from ConfigurationCatalogSection.tsx (#9562).
  */
 export function CatalogImportPanel({
@@ -196,7 +196,7 @@ export function CatalogImportPanel({
           id="perc-config-import-file"
           data-testid="config-import-file"
           type="file"
-          accept=".json,.properties,application/json,text/plain"
+          accept=".json,.properties,.csv,application/json,text/plain,text/csv"
           onChange={(e) => void onFileChange(e)}
           disabled={importPreviewing || importApplying}
         />

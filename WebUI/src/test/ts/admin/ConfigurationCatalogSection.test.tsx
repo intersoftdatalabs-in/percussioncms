@@ -50,6 +50,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     exportConfigurationCatalogAudit: vi.fn(),
     exportRedactedConfigurationCatalog: vi.fn(),
     importConfigurationCatalog: vi.fn(),
+    importConfigurationCatalogCsv: vi.fn(),
     importConfigurationCatalogProperties: vi.fn(),
     listConfigurationCatalogPendingRestarts: vi.fn(),
     clearConfigurationCatalogPendingRestarts: vi.fn(),
@@ -103,6 +104,7 @@ const mockedAuditStats = vi.mocked(configApi.getConfigurationCatalogAuditStats);
 const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
 const mockedImport = vi.mocked(configApi.importConfigurationCatalog);
 const mockedImportProperties = vi.mocked(configApi.importConfigurationCatalogProperties);
+const mockedImportCsv = vi.mocked(configApi.importConfigurationCatalogCsv);
 const mockedPendingRestarts = vi.mocked(configApi.listConfigurationCatalogPendingRestarts);
 const mockedClearPendingRestarts = vi.mocked(
   configApi.clearConfigurationCatalogPendingRestarts,
@@ -2345,6 +2347,56 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
   });
 
+  it("backup download format picker offers json/csv/properties and downloads in the picked format (#9907)", async () => {
+    const backupId = "server.properties.bak.20260101000000000";
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId,
+        timestamp: "2026-01-01T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9992",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ]);
+    mockedBackupExport.mockResolvedValue({
+      filename: "configuration-catalog-backup-x.csv",
+      format: "csv",
+      json: "",
+      text: "key,currentValue\nbindPort,9992\n",
+      payload: { entries: [] },
+      entryCount: 1,
+    } as never);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+
+    const picker = screen.getByTestId("config-history-download-format") as HTMLSelectElement;
+    expect([...picker.options].map((o) => o.value)).toEqual(["json", "csv", "properties"]);
+    // Default stays json (#9796 behavior).
+    expect(picker.value).toBe("json");
+
+    fireEvent.change(picker, { target: { value: "csv" } });
+    expect(picker.value).toBe("csv");
+    fireEvent.click(screen.getByTestId(`config-history-download-${backupId}`));
+    await screen.findByTestId("config-history-download-ok");
+    expect(mockedBackupExport).toHaveBeenCalledWith("bindPort", backupId, "csv");
+
+    // Switching the picker to .properties re-points the same per-row download action.
+    fireEvent.change(picker, { target: { value: "properties" } });
+    fireEvent.click(screen.getByTestId(`config-history-download-${backupId}`));
+    await waitFor(() =>
+      expect(mockedBackupExport).toHaveBeenLastCalledWith("bindPort", backupId, "properties"),
+    );
+  });
+
   it("history compare and download failures surface inline without blanking the detail (#9796)", async () => {
     const backupId = "server.properties.bak.20260101000000000";
     mockedList.mockResolvedValue([PORT]);
@@ -3610,6 +3662,103 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       ["bindPort"],
       undefined,
     );
+    expect(mockedImport).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("config-import-error")).toBeNull();
+  });
+
+  it("detects pasted CSV by its header row and previews/applies via text/csv (#9907)", async () => {
+    // (LF line endings: a textarea normalizes CRLF to LF, and the server parser accepts both.)
+    const csvText =
+      "key,currentValue\nbindPort,8080\nresponseCloseDelay,25\nauth.mail.password,********\n";
+    mockedList.mockResolvedValue([PORT]);
+    mockedImportCsv.mockResolvedValueOnce({
+      dryRun: true,
+      schemaVersion: "1",
+      applied: false,
+      changedCount: 2,
+      unchangedCount: 0,
+      invalidCount: 0,
+      skippedCount: 1,
+      appliedCount: 0,
+      restartRequiredKeys: ["bindPort"],
+      backupFileNames: [],
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "9992",
+          proposedValue: "8080",
+          status: "CHANGED",
+          restartRequired: true,
+        },
+        {
+          key: "responseCloseDelay",
+          sourceFile: "server.properties",
+          currentValue: "10",
+          proposedValue: "25",
+          status: "CHANGED",
+          restartRequired: false,
+        },
+        {
+          key: "auth.mail.password",
+          sourceFile: "server.properties",
+          currentValue: "********",
+          proposedValue: "********",
+          status: "SKIPPED_SECRET",
+          restartRequired: true,
+        },
+      ],
+    });
+    mockedImportCsv.mockResolvedValueOnce({
+      dryRun: false,
+      schemaVersion: "1",
+      applied: true,
+      changedCount: 2,
+      unchangedCount: 0,
+      invalidCount: 0,
+      skippedCount: 1,
+      appliedCount: 2,
+      restartRequiredKeys: ["bindPort"],
+      backupFileNames: ["server.properties.bak.20261225101530000"],
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "9992",
+          proposedValue: "8080",
+          status: "CHANGED",
+          restartRequired: true,
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    expect(screen.getByTestId("config-import-file").getAttribute("accept")).toContain(".csv");
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: csvText },
+    });
+    fireEvent.click(screen.getByTestId("config-import-preview-button"));
+
+    await screen.findByTestId("config-import-diff-table");
+    expect(mockedImportCsv).toHaveBeenCalledWith(csvText, true);
+    expect(mockedImportProperties).not.toHaveBeenCalled();
+    expect(mockedImport).not.toHaveBeenCalled();
+    expect(screen.getByTestId("config-import-status-bindPort").textContent).toBe("CHANGED");
+    expect(screen.getByTestId("config-import-status-auth.mail.password").textContent).toBe(
+      "SKIPPED_SECRET",
+    );
+
+    fireEvent.click(screen.getByTestId("config-import-apply-button"));
+    fireEvent.click(screen.getByTestId("config-import-confirm-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-import-success").textContent).toMatch(/2 keys changed/),
+    );
+    expect(mockedImportCsv).toHaveBeenNthCalledWith(2, csvText, false, [
+      "bindPort",
+      "responseCloseDelay",
+    ]);
+    expect(mockedImportProperties).not.toHaveBeenCalled();
     expect(mockedImport).not.toHaveBeenCalled();
     expect(screen.queryByTestId("config-import-error")).toBeNull();
   });

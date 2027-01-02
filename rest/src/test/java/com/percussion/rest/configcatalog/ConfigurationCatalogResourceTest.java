@@ -1442,6 +1442,130 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void importCsvDelegatesTextAndDryRunAndReturnsDiffRows() {
+    // #9907: text/csv mode mirrors the .properties mode — raw body plus strict ?dryRun=.
+    ConfigurationCatalogImportRow row = new ConfigurationCatalogImportRow();
+    row.setKey("bindPort");
+    row.setSourceFile("server.properties");
+    row.setCurrentValue("9992");
+    row.setProposedValue("8080");
+    row.setStatus(ConfigurationCatalogImportRow.STATUS_CHANGED);
+    row.setRestartRequired(true);
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(true);
+    expected.setSchemaVersion(ConfigurationCatalogExport.SCHEMA_VERSION);
+    expected.setApplied(false);
+    expected.setChangedCount(1);
+    expected.setRows(List.of(row));
+    String text = "key,currentValue\nbindPort,8080\n";
+    when(adaptor.importCsv(text, Boolean.TRUE, null)).thenReturn(expected);
+
+    ConfigurationCatalogImportResult out = resource.importCatalogCsv("true", null, null, text);
+
+    assertEquals(Boolean.TRUE, out.getDryRun());
+    assertEquals(1, out.getRows().size());
+    assertEquals("8080", out.getRows().get(0).getProposedValue());
+    assertTrue(out.getRestartRequiredKeys().isEmpty(), "null collections normalize to empty");
+    assertTrue(out.getBackupFileNames().isEmpty(), "null collections normalize to empty");
+    assertEquals(0, out.getExcludedCount());
+    assertEquals(1, out.getSelectedCount());
+    verify(adaptor).importCsv(text, Boolean.TRUE, null);
+  }
+
+  @Test
+  public void importCsvFlattensSelectedKeysQueryValues() {
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setRows(List.of());
+    String text = "key,currentValue\nbindPort,8080\nresponseCloseDelay,25\n";
+    when(adaptor.importCsv(text, Boolean.FALSE, List.of("bindPort", "responseCloseDelay")))
+        .thenReturn(expected);
+
+    ConfigurationCatalogImportResult out =
+        resource.importCatalogCsv("false", List.of("bindPort,responseCloseDelay"), null, text);
+
+    assertEquals(Boolean.FALSE, out.getDryRun());
+    verify(adaptor).importCsv(text, Boolean.FALSE, List.of("bindPort", "responseCloseDelay"));
+  }
+
+  @Test
+  public void importCsvAbsentSelectedKeysStaysNullDespiteEmptyListInjection() {
+    // Same CXF empty-list trap as the .properties mode (#9703): UriInfo presence decides.
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setRows(List.of());
+    String text = "key,currentValue\nbindPort,8080\n";
+    UriInfo uriInfo = mock(UriInfo.class);
+    MultivaluedMap<String, String> query = new MultivaluedHashMap<>();
+    when(uriInfo.getQueryParameters()).thenReturn(query);
+    when(adaptor.importCsv(text, Boolean.FALSE, null)).thenReturn(expected);
+
+    resource.importCatalogCsv("false", List.of(), uriInfo, text);
+
+    verify(adaptor).importCsv(text, Boolean.FALSE, null);
+  }
+
+  @Test
+  public void importCsvMalformedPayloadIs400() {
+    when(adaptor.importCsv("key,currentValue\nbindPort,8080\nbindPort,9092\n", Boolean.TRUE, null))
+        .thenThrow(
+            new IllegalArgumentException(
+                "Duplicate configuration key in import payload: 'bindPort'"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.importCatalogCsv(
+                    "true", null, null, "key,currentValue\nbindPort,8080\nbindPort,9092\n"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importCsvForbiddenPassesThrough403BeforeParsing() {
+    // The sitemanage adaptor runs RBAC before parsing, so non-Admins get 403 even for
+    // malformed CSV text (never a 400 oracle).
+    when(adaptor.importCsv("not even csv", Boolean.TRUE, null))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importCatalogCsv("true", null, null, "not even csv"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importCsvMalformedDryRunIs400AndAdaptorNeverCalled() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importCatalogCsv("tru", null, null, "key,currentValue\nbindPort,8080\n"));
+    assertEquals(400, ex.getResponse().getStatus());
+    org.mockito.Mockito.verifyNoInteractions(adaptor);
+  }
+
+  @Test
+  public void importCsvNullResultIs500() {
+    when(adaptor.importCsv("key,currentValue\nbindPort,8080\n", null, null)).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importCatalogCsv(null, null, null, "key,currentValue\nbindPort,8080\n"));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importCsvWithoutAdaptorIs503() {
+    ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                unconfigured.importCatalogCsv(
+                    "true", null, null, "key,currentValue\nbindPort,8080\n"));
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void withoutAdaptorIs503() {
     ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
     WebApplicationException ex =

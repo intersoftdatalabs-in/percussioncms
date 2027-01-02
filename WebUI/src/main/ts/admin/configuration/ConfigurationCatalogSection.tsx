@@ -34,6 +34,7 @@ import {
   getConfigurationCatalogAuditStats,
   getConfigurationCatalogRollbackDiff,
   importConfigurationCatalog,
+  importConfigurationCatalogCsv,
   importConfigurationCatalogProperties,
   listConfigurationCatalog,
   listConfigurationCatalogAudit,
@@ -219,6 +220,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [compareLoading, setCompareLoading] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [exportingBackupId, setExportingBackupId] = useState<string | null>(null);
+  // Backup-snapshot download format (#9907): the history table's format picker (json default
+  // keeps the #9796 behavior; csv/.properties use the snapshot export formats the server
+  // already renders). One format for the whole table — chosen once, applied per row.
+  const [backupDownloadFormat, setBackupDownloadFormat] =
+    useState<ConfigurationCatalogExportFormat>("json");
   const [backupExportError, setBackupExportError] = useState<string | null>(null);
   const [backupExportSuccess, setBackupExportSuccess] = useState<string | null>(null);
   // Compare-load generation (#9796 race guard, mirrors historyLoadGen): resetHistory and each
@@ -1207,41 +1213,44 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // Redacted backup snapshot download (#9796): Admin-only server-side (403 surfaces inline);
   // the server body is already secret-masked and the JSON path re-masks client-side. Failures
   // surface beside the history table and never blank the catalog.
-  const downloadBackup = useCallback(async (entry: ConfigurationCatalogHistoryEntry) => {
-    const inspectedKey = selectedKeyRef.current;
-    const backupId = entry.backupId;
-    if (!inspectedKey || !backupId) {
-      return;
-    }
-    setExportingBackupId(backupId);
-    setBackupExportError(null);
-    setBackupExportSuccess(null);
-    try {
-      const downloaded = await exportConfigurationCatalogBackup(inspectedKey, backupId, "json");
-      if (selectedKeyRef.current !== inspectedKey) {
+  const downloadBackup = useCallback(
+    async (entry: ConfigurationCatalogHistoryEntry, format: ConfigurationCatalogExportFormat) => {
+      const inspectedKey = selectedKeyRef.current;
+      const backupId = entry.backupId;
+      if (!inspectedKey || !backupId) {
         return;
       }
-      setBackupExportSuccess(
-        message(ADMIN_MSG.CONFIG_HISTORY_DOWNLOAD_OK, [downloaded.entryCount]),
-      );
-    } catch (err) {
-      if (selectedKeyRef.current !== inspectedKey) {
-        return;
-      }
-      if (isSessionRedirectError(err)) {
-        return;
-      }
-      if (err instanceof ConfigurationCatalogForbiddenError) {
-        setBackupExportError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
-      } else {
-        setBackupExportError(
-          formatApiError(err, message(ADMIN_MSG.CONFIG_HISTORY_DOWNLOAD_ERROR)),
+      setExportingBackupId(backupId);
+      setBackupExportError(null);
+      setBackupExportSuccess(null);
+      try {
+        const downloaded = await exportConfigurationCatalogBackup(inspectedKey, backupId, format);
+        if (selectedKeyRef.current !== inspectedKey) {
+          return;
+        }
+        setBackupExportSuccess(
+          message(ADMIN_MSG.CONFIG_HISTORY_DOWNLOAD_OK, [downloaded.entryCount]),
         );
+      } catch (err) {
+        if (selectedKeyRef.current !== inspectedKey) {
+          return;
+        }
+        if (isSessionRedirectError(err)) {
+          return;
+        }
+        if (err instanceof ConfigurationCatalogForbiddenError) {
+          setBackupExportError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+        } else {
+          setBackupExportError(
+            formatApiError(err, message(ADMIN_MSG.CONFIG_HISTORY_DOWNLOAD_ERROR)),
+          );
+        }
+      } finally {
+        setExportingBackupId(null);
       }
-    } finally {
-      setExportingBackupId(null);
-    }
-  }, []);
+    },
+    [],
+  );
 
   // Audit history load (#9190): Admin-only server-side; failures surface inline in the audit
   // panel and never blank the browsable catalog. Filters/pagination go to the server.
@@ -1755,10 +1764,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
   }, []);
 
-  // Import preview (#9120 JSON, #9561 .properties): the format is detected from the
+  // Import preview (#9120 JSON, #9561 .properties, #9907 CSV): the format is detected from the
   // pasted/uploaded text. JSON is parsed client-side and posted as the export envelope;
-  // .properties text is posted raw (text/plain) for the server-side parser. Either way the
-  // server answers with the same typed dry-run diff (dryRun=true) and no file is touched.
+  // .properties and CSV texts ride in the JSON-body import endpoints (/import-properties,
+  // /import-csv) for the server-side parsers. Either way the server answers with the same typed
+  // dry-run diff (dryRun=true) and no file is touched.
   const submitImport = useCallback(
     async (
       dryRun: boolean,
@@ -1768,10 +1778,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
       // Preview (selectedKeys undefined) keeps the established two-argument API calls; only a
       // selective apply (#9703) passes the explicit key list through, and an apply echoing
       // preview concurrency tokens (#9905) passes expectedTokens as the last argument.
-      if (detectConfigurationCatalogImportFormat(importText) === "properties") {
+      const importFormat = detectConfigurationCatalogImportFormat(importText);
+      if (importFormat === "properties") {
         return selectedKeys === undefined
           ? importConfigurationCatalogProperties(importText, dryRun)
           : importConfigurationCatalogProperties(importText, dryRun, selectedKeys, expectedTokens);
+      }
+      if (importFormat === "csv") {
+        return selectedKeys === undefined
+          ? importConfigurationCatalogCsv(importText, dryRun)
+          : importConfigurationCatalogCsv(importText, dryRun, selectedKeys, expectedTokens);
       }
       const payload = parseConfigurationCatalogImportJson(importText);
       return selectedKeys === undefined
@@ -3098,7 +3114,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
           compareError={compareError}
           compareResult={compareResult}
           exportingBackupId={exportingBackupId}
-          onDownloadBackup={(entry) => void downloadBackup(entry)}
+          backupDownloadFormat={backupDownloadFormat}
+          onBackupDownloadFormatChange={setBackupDownloadFormat}
+          onDownloadBackup={(entry, format) => void downloadBackup(entry, format)}
           backupExportError={backupExportError}
           backupExportSuccess={backupExportSuccess}
           onViewAuditHistory={

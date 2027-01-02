@@ -53,6 +53,7 @@ import {
   CONFIG_CATALOG_IMPORT_STATUS_CHANGED,
   CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET,
   CONFIG_CATALOG_MASKED_VALUE,
+  CONFIG_CATALOG_CSV_MAX_LENGTH,
   CONFIG_CATALOG_PROPERTIES_MAX_LENGTH,
   ConfigurationCatalogConflictError,
   ConfigurationCatalogForbiddenError,
@@ -70,6 +71,7 @@ import {
   getConfigurationCatalogAuditStats,
   getConfigurationCatalogRollbackDiff,
   importConfigurationCatalog,
+  importConfigurationCatalogCsv,
   importConfigurationCatalogProperties,
   listConfigurationCatalog,
   listConfigurationCatalogAudit,
@@ -1297,6 +1299,129 @@ describe("configcatalog api", () => {
     expect(detectConfigurationCatalogImportFormat("\uFEFFbindPort=8080\n")).toBe("properties");
   });
 
+  it("detectConfigurationCatalogImportFormat recognizes the CSV export header (#9907)", () => {
+    // Full export header row (the round-trip shape) and the minimal two-column form.
+    const fullHeader =
+      "key,displayName,description,category,sourceFile,dataType,currentValue,defaultValue,secret," +
+      "secretConfigured,restartRequired,visibility,modifiedFromDefault,pendingRestart,readOnly\n" +
+      "bindPort,Bind port,Port,Server,server.properties,integer,8080,9992,false,false,true,ADMIN," +
+      "false,false,false\n";
+    expect(detectConfigurationCatalogImportFormat(fullHeader)).toBe("csv");
+    expect(detectConfigurationCatalogImportFormat("key,currentValue\nbindPort,8080\n")).toBe("csv");
+    // Header matching is case-insensitive, trims cells, and tolerates quoted header names and a
+    // leading BOM / blank lines (spreadsheet-saved exports).
+    expect(detectConfigurationCatalogImportFormat("KEY,CurrentValue\nbindPort,8080\n")).toBe("csv");
+    expect(detectConfigurationCatalogImportFormat('"key","currentValue"\nbindPort,8080\n')).toBe(
+      "csv",
+    );
+    expect(detectConfigurationCatalogImportFormat("\uFEFFkey, currentValue\nbindPort,8080\n")).toBe(
+      "csv",
+    );
+    expect(detectConfigurationCatalogImportFormat("\n\nkey,currentValue\n")).toBe("csv");
+    // A data row whose VALUE mentions the header words is not a header: detection reads only the
+    // first non-blank line, so this stays properties (its first line carries an = separator).
+    expect(detectConfigurationCatalogImportFormat("note=key,currentValue\nbindPort=8080\n")).toBe(
+      "properties",
+    );
+    // A header-shaped first line missing currentValue is not CSV: falls through to properties
+    // detection (comma is not a properties separator, so it lands on the json fallback) — either
+    // way it must never be misposted as CSV.
+    expect(detectConfigurationCatalogImportFormat("key,value\nbindPort,8080\n")).not.toBe("csv");
+  });
+
+  it("importConfigurationCatalogCsv POSTs the JSON-body envelope with selectedKeys/expectedTokens and parses the result (#9907, #9905 follow-up)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ConfigurationCatalogImportResult: {
+            dryRun: false,
+            schemaVersion: "1",
+            applied: true,
+            changedCount: 1,
+            unchangedCount: 0,
+            invalidCount: 0,
+            skippedCount: 1,
+            appliedCount: 1,
+            restartRequiredKeys: ["bindPort"],
+            backupFileNames: ["server.properties.bak.20261225101530000"],
+            rows: [
+              {
+                key: "bindPort",
+                sourceFile: "server.properties",
+                currentValue: "9992",
+                proposedValue: "8080",
+                status: CONFIG_CATALOG_IMPORT_STATUS_CHANGED,
+                restartRequired: true,
+              },
+              {
+                key: "auth.mail.password",
+                sourceFile: "server.properties",
+                currentValue: CONFIG_CATALOG_MASKED_VALUE,
+                proposedValue: CONFIG_CATALOG_MASKED_VALUE,
+                status: CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET,
+                restartRequired: true,
+              },
+            ],
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const text = "key,currentValue\nbindPort,8080\nauth.mail.password,********\n";
+    const result = await importConfigurationCatalogCsv(text, false, ["bindPort"], {
+      bindPort: "tok-9992",
+    });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    // JSON-body contract (mirrors /import-properties, #9905 follow-up): tokens ride in the body.
+    expect(url).toContain("/configcatalog/import-csv");
+    expect(url).not.toContain("?");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      ConfigurationCatalogCsvImportRequest: {
+        csvText: text,
+        dryRun: false,
+        selectedKeys: ["bindPort"],
+        expectedTokens: { bindPort: "tok-9992" },
+      },
+    });
+    expect((init.headers as Headers).get("Content-Type")).toContain("application/json");
+    expect(result.applied).toBe(true);
+    expect(result.rows.map((r) => r.key)).toEqual(["bindPort", "auth.mail.password"]);
+  });
+
+  it("importConfigurationCatalogCsv maps 400/403 and rejects blank/NUL/oversized locally (#9907)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Duplicate configuration key" }, 400)),
+    );
+    await expect(
+      importConfigurationCatalogCsv("key,currentValue\nbindPort,8080\nbindPort,9092\n", true),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(
+      importConfigurationCatalogCsv("key,currentValue\nbindPort,8080\n", true),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogForbiddenError);
+
+    const fetchMock = vi.fn(async () => jsonResponse({}, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(importConfigurationCatalogCsv("  \n", true)).rejects.toThrow(
+      /CSV import payload is required/,
+    );
+    await expect(
+      importConfigurationCatalogCsv("key,currentValue\nbindPort=1\u0000\n", true),
+    ).rejects.toThrow(/NUL/);
+    await expect(
+      importConfigurationCatalogCsv("x".repeat(CONFIG_CATALOG_CSV_MAX_LENGTH + 1), true),
+    ).rejects.toThrow(/maximum size/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+>>>>>>> db1617a7a0 (feat(configcatalog): CSV round-trip import (text/csv) and backup snapshot export format picker (#9907))
   it("importConfigurationCatalogProperties POSTs the JSON-body envelope and parses the result (#9561, #9905 follow-up)", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse(

@@ -1261,17 +1261,23 @@ export function parseConfigurationCatalogImportJson(
 /** Maximum accepted {@code .properties} import payload length (chars); mirrors the server guard (#9561). */
 export const CONFIG_CATALOG_PROPERTIES_MAX_LENGTH = 1_048_576;
 
-/** Import payload formats the Import panel accepts (#9120 JSON, #9561 .properties). */
-export type ConfigurationCatalogImportFormat = "json" | "properties";
+/** Maximum accepted CSV import payload length (chars); mirrors the server guard (#9907). */
+export const CONFIG_CATALOG_CSV_MAX_LENGTH = 1_048_576;
+
+/** Import payload formats the Import panel accepts (#9120 JSON, #9561 .properties, #9907 CSV). */
+export type ConfigurationCatalogImportFormat = "json" | "properties" | "csv";
 
 /**
- * Detect the format of pasted/uploaded import text (#9561). JSON when the first non-whitespace
- * character is {@code {} or {@code [}; otherwise {@code properties} when any non-comment,
- * non-blank line carries a separator after a non-blank key — unescaped {@code =} or {@code :}
- * (optionally whitespace-surrounded) or a whitespace separator with a value (the shapes a
- * redacted {@code .properties} export and hand-written properties files emit). Anything else
- * (a bare key with no value) falls back to {@code json} so the JSON parser produces its
- * established local error for junk text.
+ * Detect the format of pasted/uploaded import text (#9561, #9907 CSV). JSON when the first
+ * non-whitespace character is {@code {} or {@code [}; otherwise {@code csv} when the first
+ * non-blank line is a CSV header row carrying both {@code key} and {@code currentValue} columns
+ * (the signature of a redacted {@code format=csv} export, matched case-insensitively and
+ * quote-aware so only the header shape — never a data value — decides); otherwise {@code
+ * properties} when any non-comment, non-blank line carries a separator after a non-blank key —
+ * unescaped {@code =} or {@code :} (optionally whitespace-surrounded) or a whitespace separator
+ * with a value (the shapes a redacted {@code .properties} export and hand-written properties
+ * files emit). Anything else (a bare key with no value) falls back to {@code json} so the JSON
+ * parser produces its established local error for junk text.
  */
 export function detectConfigurationCatalogImportFormat(
   text: string,
@@ -1279,6 +1285,9 @@ export function detectConfigurationCatalogImportFormat(
   const trimmed = (text ?? "").replace(/^\uFEFF/, "").trimStart();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     return "json";
+  }
+  if (looksLikeConfigurationCatalogCsvHeader(trimmed)) {
+    return "csv";
   }
   for (const rawLine of trimmed.split(/\r\n|\r|\n/)) {
     const line = rawLine.trim();
@@ -1290,6 +1299,68 @@ export function detectConfigurationCatalogImportFormat(
     }
   }
   return "json";
+}
+
+/**
+ * Whether the first non-blank line of {@code text} is a CSV header row carrying both the {@code
+ * key} and {@code currentValue} column names (#9907). Cells are split quote-aware (a quoted
+ * header name may itself contain a comma in theory) and compared trimmed/lowercased; the check
+ * runs on the header line only, so a properties value containing the words "key,currentValue"
+ * later in the file can never misclassify the payload.
+ */
+function looksLikeConfigurationCatalogCsvHeader(text: string): boolean {
+  for (const rawLine of text.split(/\r\n|\r|\n/)) {
+    if (!rawLine.trim()) {
+      continue;
+    }
+    const cells = splitConfigurationCatalogCsvLine(rawLine).map((cell) =>
+      cell.trim().toLowerCase(),
+    );
+    return cells.includes("key") && cells.includes("currentvalue");
+  }
+  return false;
+}
+
+/**
+ * Split one physical CSV line into fields, honoring RFC 4180 quoted fields ({@code ""} is an
+ * escaped quote). Detection only — the authoritative record parser is server-side; an
+ * unterminated quote simply yields the fields gathered so far, which cannot match the header
+ * signature unless the required names were already complete.
+ */
+function splitConfigurationCatalogCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line.charAt(i);
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line.charAt(i + 1) === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '"' && current.trim() === "") {
+      // Opening quote of a quoted field (leading spaces before it are not field content).
+      inQuotes = true;
+      current = "";
+      continue;
+    }
+    if (ch === ",") {
+      cells.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current);
+  return cells;
 }
 
 /**
@@ -1384,6 +1455,58 @@ export async function importConfigurationCatalogProperties(
     const wire = await post<unknown>(`${PATHS.CONFIG_CATALOG}/import-properties`, {
       ConfigurationCatalogPropertiesImportRequest: request,
     });
+    return asConfigurationCatalogImportResult(wire);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/**
+ * Import a raw RFC 4180 CSV configuration snapshot (#9907):
+ * {@code POST /services/configcatalog/import?dryRun=<bool>} with a {@code text/csv} body. The
+ * server parses the table (header row carrying {@code key}/{@code currentValue}, rejecting NUL/
+ * control injection, duplicate keys, malformed quoting, wrong field counts, and oversized
+ * payloads with 400 before any write) and runs the identical diff/apply pipeline as the JSON
+ * import — masked secret sentinels are skipped server-side and unknown/read-only keys surface as
+ * typed rows; spreadsheet formula-neutralization markers emitted by a {@code format=csv} export
+ * are reversed server-side so exported values round-trip. Blank, NUL-bearing, and oversized texts
+ * are rejected locally with the same messages the server produces, before any request is sent.
+ * {@code selectedKeys} (#9703) restricts a {@code dryRun=false} apply to exactly those payload
+ * keys.
+ */
+export async function importConfigurationCatalogCsv(
+  text: string,
+  dryRun: boolean,
+  selectedKeys?: string[],
+): Promise<ConfigurationCatalogImportResult> {
+  if (!text || !text.trim()) {
+    throw new ConfigurationCatalogValidationError("CSV import payload is required");
+  }
+  if (text.length > CONFIG_CATALOG_CSV_MAX_LENGTH) {
+    throw new ConfigurationCatalogValidationError(
+      "CSV import payload exceeds the maximum size of " +
+        CONFIG_CATALOG_CSV_MAX_LENGTH +
+        " characters",
+    );
+  }
+  if (text.includes("\0")) {
+    throw new ConfigurationCatalogValidationError("CSV import payload must not contain NUL");
+  }
+  try {
+    // Selective apply (#9703): repeated ?selectedKeys= parameters; absent (undefined) keeps the
+    // legacy all-or-nothing apply, a provided list restricts the apply to those keys server-side.
+    const params = new URLSearchParams();
+    params.set("dryRun", dryRun ? "true" : "false");
+    if (selectedKeys !== undefined) {
+      for (const key of selectedKeys) {
+        params.append("selectedKeys", key);
+      }
+    }
+    const wire = await postText<unknown>(
+      `${PATHS.CONFIG_CATALOG}/import?${params.toString()}`,
+      text,
+      { "Content-Type": "text/csv" },
+    );
     return asConfigurationCatalogImportResult(wire);
   } catch (err) {
     rethrowMapped(err);
