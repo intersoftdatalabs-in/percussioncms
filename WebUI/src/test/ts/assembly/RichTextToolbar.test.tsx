@@ -1129,6 +1129,10 @@ describe("RichTextToolbar", () => {
       target: { value: "12.5" },
     });
     const before = target.innerHTML;
+    const widthInput = screen.getByTestId(
+      "assembly-rich-attr-width",
+    ) as HTMLInputElement;
+    widthInput.focus();
     fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
     expect(screen.getByTestId("assembly-rich-attr-error").textContent).toBe(
       "Width and height must be whole numbers.",
@@ -1138,6 +1142,10 @@ describe("RichTextToolbar", () => {
     );
     expect(target.innerHTML).toBe(before);
     expect(screen.getByTestId("assembly-rich-attr-dialog")).toBeTruthy();
+    // Focus stays in the dialog on the offending field — never the editable
+    // region — so correcting the value cannot act on the selected image
+    // (Codex round-2 P2).
+    expect(document.activeElement).toBe(widthInput);
     expect(onApplied).not.toHaveBeenCalled();
 
     // Correcting the value applies every image attribute at once.

@@ -88,6 +88,7 @@ import {
   toggleRichInline,
   toggleRichInlineCode,
   toggleRichList,
+  type RichAttributeState,
 } from "./richTextCommands";
 import styles from "./AssemblyHost.module.css";
 
@@ -713,6 +714,10 @@ export function RichTextToolbar({
    */
   const attrSelectionRef = useRef<Range | null>(null);
   const inspectorRef = useRef<HTMLSpanElement | null>(null);
+  // Inspector snapshot for this render (needed by the dialog fields and by
+  // the validation path of Apply before the region selection is replayed).
+  const attributeState: RichAttributeState =
+    target == null ? { kind: "none" } : richAttributeState(target);
 
   // Direct typing in the contenteditable region does not re-render React, so
   // pressed states would stay stale until the next toolbar interaction.
@@ -956,6 +961,32 @@ export function RichTextToolbar({
 
   const applyInspector = useCallback(
     (region: HTMLElement): void => {
+      const widthText = attrWidth.trim();
+      const heightText = attrHeight.trim();
+      const imageMode = attributeState.kind === "image";
+      const widthInvalid =
+        imageMode &&
+        widthText.length > 0 &&
+        !isValidRichImageDimension(widthText);
+      const heightInvalid =
+        imageMode &&
+        heightText.length > 0 &&
+        !isValidRichImageDimension(heightText);
+      if (widthInvalid || heightInvalid) {
+        // Reject the dimensions with the localized notice BEFORE replaying
+        // the region selection: the DOM stays untouched, focus stays in the
+        // dialog on the offending field, and the editor region never takes
+        // focus (so correcting the value cannot type into or delete the
+        // selected image — Codex round-2 P2, #9823).
+        setAttrError(message(ASSEMBLY_MSG.RICH_ATTR_DIMENSION_INVALID));
+        const fieldTestId = widthInvalid
+          ? "assembly-rich-attr-width"
+          : "assembly-rich-attr-height";
+        inspectorRef.current
+          ?.querySelector<HTMLElement>(`[data-testid="${fieldTestId}"]`)
+          ?.focus();
+        return;
+      }
       // Replay the captured region selection (the dialog fields stole it) so
       // the commands resolve the opener link/image, and keep focus in the
       // edited region (the preview canvas must not auto-commit before Save).
@@ -977,18 +1008,6 @@ export function RichTextToolbar({
         setInspectorOpen(false);
         return;
       }
-      const widthText = attrWidth.trim();
-      const heightText = attrHeight.trim();
-      const widthInvalid =
-        widthText.length > 0 && !isValidRichImageDimension(widthText);
-      const heightInvalid =
-        heightText.length > 0 && !isValidRichImageDimension(heightText);
-      if (widthInvalid || heightInvalid) {
-        // Reject the dimensions with the localized notice and leave the DOM
-        // untouched so the author can correct the value.
-        setAttrError(message(ASSEMBLY_MSG.RICH_ATTR_DIMENSION_INVALID));
-        return;
-      }
       let changed = setRichImageAlt(region, attrAlt);
       if (setRichImageTitle(region, attrTitle)) {
         changed = true;
@@ -1005,7 +1024,15 @@ export function RichTextToolbar({
       setAttrError(null);
       setInspectorOpen(false);
     },
-    [applied, attrAlt, attrHeight, attrTarget, attrTitle, attrWidth],
+    [
+      applied,
+      attrAlt,
+      attrHeight,
+      attrTarget,
+      attrTitle,
+      attrWidth,
+      attributeState.kind,
+    ],
   );
 
   const runCommand = useCallback(
@@ -1266,7 +1293,6 @@ export function RichTextToolbar({
   }
   const region = target;
   const state = richInlineState(region);
-  const attributeState = richAttributeState(region);
 
   return (
     <>
